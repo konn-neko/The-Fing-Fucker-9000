@@ -201,9 +201,10 @@ What `install.sh` does:
    (`iproute2`, `iputils-ping`, `traceroute`, optional `iw` for Wi-Fi details)
    and, for `--from-source`, build tooling (compiler, `pkg-config`, git,
    Node.js, and Rust via the distro or rustup).
-3. **Acquires the binary** — verifies a release download, uses `--binary`, or
-   builds from source. Termux builds from source automatically because Linux
-   glibc binaries do not run there.
+3. **Acquires the binary** — downloads a release binary and checks it against
+   the release's `SHA256SUMS` file (`--checksum <sha256>` can supply the hash
+   directly), uses `--binary`, or builds from source. Termux builds from
+   source automatically because Linux glibc binaries do not run there.
 4. **Installs and configures networking** — installs to `/usr/local/bin`
    (root), `~/.local/bin` (user) or `$PREFIX/bin` (Termux); grants
    `cap_net_raw,cap_net_admin` with `setcap` where possible so ping/ARP/mDNS
@@ -224,8 +225,9 @@ Defaults: agent on `127.0.0.1:9000`, data in `/var/lib/lantern` (root) or
 
 Useful flags: `--mode`, `--bind`, `--port`, `--public-url`,
 `--relay-public-url`, `--trust-proxy`, `--map-port`, `--open-firewall`,
-`--from-source`, `--binary`, `--skip-packages`, `--no-service`, `--dry-run`,
-`--help`. Run `./install.sh --help` for all options.
+`--from-source`, `--binary`, `--binary-url`, `--checksum`, `--skip-packages`,
+`--no-service`, `--dry-run`, `--help`. Run `./install.sh --help` for all
+options.
 
 After installing an agent, open `http://127.0.0.1:9000` and create the admin
 account, or pre-seed it with `LANTERN_ADMIN_PASSWORD` in the service
@@ -269,9 +271,10 @@ What `install.ps1` does:
 
 - Detects Windows, x64/ARM64 and the available package manager (`winget`,
   `choco`, `scoop`), used to install prerequisites for source builds.
-- Downloads `lantern-windows-x86_64.exe` from GitHub Releases, copies
-  `-BinaryPath`, or builds from source. Windows ARM64 has no prebuilt asset
-  yet, so it builds from source automatically.
+- Downloads `lantern-windows-x86_64.exe` from GitHub Releases and checks it
+  against the release's `SHA256SUMS` file (`-Checksum <sha256>` can supply the
+  hash directly), copies `-BinaryPath`, or builds from source. Windows ARM64
+  has no prebuilt asset yet, so it builds from source automatically.
 - Installs to `%LOCALAPPDATA%\Programs\Lantern` (per-user) or
   `%ProgramFiles%\Lantern` (`-Machine`, admin), data in `%LOCALAPPDATA%\Lantern`
   or `%ProgramData%\Lantern`.
@@ -651,8 +654,11 @@ The CI workflow (`.github/workflows/ci.yml`) builds the web UI, runs the Rust
 tests, builds Linux and Windows release binaries, syntax-checks both installers
 and builds the Android debug APK. The release workflow
 (`.github/workflows/release.yml`) publishes `lantern-linux-x86_64`,
-`lantern-windows-x86_64.exe` and `lantern-android-debug.apk` on version tags so
-the installers’ default download URLs work.
+`lantern-windows-x86_64.exe`, `lantern-android-debug.apk` and a `SHA256SUMS`
+file (SHA-256 hashes of the three assets) on version tags so the installers’
+default download URLs work. `install.sh` and `install.ps1` download
+`SHA256SUMS` from the same release and refuse to install a binary whose hash
+does not match.
 
 ### What was verified in this environment
 

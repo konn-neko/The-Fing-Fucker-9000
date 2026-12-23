@@ -33,6 +33,7 @@ PUBLIC_URL=""
 RELAY_PUBLIC_URL=""
 SERVICE_NAME=""
 BINARY_URL="${LANTERN_BINARY_URL:-}"
+CHECKSUM=""
 LOCAL_BINARY=""
 FROM_SOURCE=0
 NO_SERVICE=0
@@ -45,7 +46,8 @@ DRY_RUN=0
 info()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 ok()    { printf '\033[1;32m  ok\033[0m %s\n' "$*"; }
 warn()  { printf '\033[1;33m  !!\033[0m %s\n' "$*" >&2; }
-die()   { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+err()   { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; }
+die()   { err "$*"; exit 1; }
 
 usage() {
     cat <<EOF
@@ -57,7 +59,10 @@ Mode:
   --mode agent|relay         Install a self-hosted agent (default) or the cloud relay.
   --version <tag>            Release version to download, e.g. 0.1.0 or latest (default).
   --binary <path>            Use a local lantern binary instead of downloading.
-  --binary-url <url>         Download the binary from a custom URL.
+  --binary-url <url>         Download the binary from a custom URL (must serve
+                             SHA256SUMS next to it, or use --checksum).
+  --checksum <sha256>        Expected SHA-256 hash of the downloaded binary.
+                             Default: read from SHA256SUMS (release asset).
   --from-source              Build from source (installs compilers, Rust, Node.js).
   --repo <owner/name>        GitHub repository for releases/source (default: $REPO).
 
@@ -104,6 +109,7 @@ parse_args() {
             --service-name) SERVICE_NAME="${2:-}"; shift 2 ;;
             --binary) LOCAL_BINARY="${2:-}"; shift 2 ;;
             --binary-url) BINARY_URL="${2:-}"; shift 2 ;;
+            --checksum) CHECKSUM="${2:-}"; shift 2 ;;
             --repo) REPO="${2:-}"; shift 2 ;;
             --from-source) FROM_SOURCE=1; shift ;;
             --no-service) NO_SERVICE=1; shift ;;
@@ -125,6 +131,9 @@ parse_args() {
     fi
     if [ -n "$LOCAL_BINARY" ] && [ "$FROM_SOURCE" = 1 ]; then
         die "Use either --binary or --from-source, not both."
+    fi
+    if [ -n "$CHECKSUM" ] && ! [[ "$CHECKSUM" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+        die "--checksum must be a 64-character SHA-256 hex digest"
     fi
 }
 
@@ -175,6 +184,55 @@ download() {
     else
         die "curl or wget is required to download files. Install one and retry, or use --from-source."
     fi
+}
+
+sha256_of() {
+    # sha256_of <file> -> lowercase hex digest
+    if have sha256sum; then
+        sha256sum "$1" | awk '{print tolower($1)}'
+    elif have shasum; then
+        shasum -a 256 "$1" | awk '{print tolower($1)}'
+    elif have openssl; then
+        openssl dgst -sha256 "$1" | awk '{print tolower($NF)}'
+    else
+        die "No SHA-256 tool found (need sha256sum, shasum or openssl) to verify the download."
+    fi
+}
+
+verify_sha256() {
+    # verify_sha256 <file> <expected-hex> <label>; returns 1 on failure so the caller can clean up
+    local file="$1" label="$3" expected actual
+    expected="$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')"
+    if ! [[ "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+        err "Invalid SHA-256 checksum for $label: '$2'."
+        return 1
+    fi
+    actual="$(sha256_of "$file")" || return 1
+    if [ "$actual" != "$expected" ]; then
+        err "SHA-256 checksum mismatch for $label. Expected $expected, got $actual. The download may be corrupted or tampered with; nothing was installed."
+        return 1
+    fi
+    ok "SHA-256 verified: $label"
+}
+
+fail_clean() {
+    # fail_clean <dir> <message...> — remove a temp directory before exiting with an error
+    local dir="$1"; shift
+    [ -z "$dir" ] || rm -rf "$dir"
+    die "$@"
+}
+
+checksum_from_file() {
+    # checksum_from_file <manifest> <file-name> -> prints the matching digest
+    local manifest="$1" name="$2"
+    awk -v name="$name" '
+        {
+            f = $2
+            sub(/^\*/, "", f)
+            sub(/\r$/, "", f)
+            if (f == name) { print tolower($1); exit }
+        }
+    ' "$manifest"
 }
 
 # ---------------------------------------------------------------------------
@@ -402,7 +460,7 @@ build_from_source() {
 }
 
 fetch_binary() {
-    local tmp url asset tag
+    local url asset tag base url_path entry_name checksum_url tmp_dir tmp checksum_tmp expected=""
     if [ -n "$LOCAL_BINARY" ]; then
         [ -f "$LOCAL_BINARY" ] || [ "$DRY_RUN" = 1 ] || die "Local binary not found: $LOCAL_BINARY"
         BIN_SRC="$LOCAL_BINARY"
@@ -427,30 +485,79 @@ fetch_binary() {
         return 0
     fi
 
+    base=""
     if [ -n "$BINARY_URL" ]; then
         url="$BINARY_URL"
+        url_path="${url%%\?*}"
+        entry_name="${url_path##*/}"
+        if [ -z "$entry_name" ]; then
+            die "Cannot read a file name from --binary-url $url. Pass --checksum <sha256> or use --binary."
+        fi
+        if [[ "$url_path" == *"://"* ]] && [[ "${url_path#*://}" != */* ]]; then
+            checksum_url=""
+        else
+            checksum_url="${url_path%/*}/SHA256SUMS"
+        fi
     else
         asset="$(asset_name)"
         if [ "$VERSION" = "latest" ]; then
-            url="https://github.com/$REPO/releases/latest/download/$asset"
+            base="https://github.com/$REPO/releases/latest/download"
         else
             tag="$VERSION"
             [[ "$tag" == v* ]] || tag="v$tag"
-            url="https://github.com/$REPO/releases/download/$tag/$asset"
+            base="https://github.com/$REPO/releases/download/$tag"
+        fi
+        entry_name="$asset"
+        url="$base/$asset"
+        checksum_url="$base/SHA256SUMS"
+    fi
+
+    if [ "$DRY_RUN" = 0 ]; then
+        tmp_dir="$(mktemp -d)"
+        tmp="$tmp_dir/lantern"
+    else
+        tmp_dir=""
+        tmp="/dev/null"
+    fi
+    if [ -n "$CHECKSUM" ]; then
+        expected="$CHECKSUM"
+    else
+        if [ -z "$checksum_url" ]; then
+            fail_clean "$tmp_dir" "No SHA256SUMS file can be found for $url. Pass --checksum <sha256>, use --binary for a local file, or build with --from-source."
+        fi
+        checksum_tmp="$tmp_dir/SHA256SUMS"
+        info "Downloading $checksum_url"
+        if ! download "$checksum_url" "$checksum_tmp"; then
+            fail_clean "$tmp_dir" "Could not download the SHA-256 checksum file ($checksum_url). Pass --checksum <sha256>, use --binary for a local file, or build with --from-source."
+        fi
+        if [ "$DRY_RUN" = 0 ]; then
+            if ! [ -s "$checksum_tmp" ]; then
+                fail_clean "$tmp_dir" "The downloaded SHA256SUMS file is empty."
+            fi
+            expected="$(checksum_from_file "$checksum_tmp" "$entry_name")"
+            if [ -z "$expected" ]; then
+                fail_clean "$tmp_dir" "No SHA-256 entry for '$entry_name' in $checksum_url."
+            fi
         fi
     fi
 
-    tmp="$(mktemp -d)/lantern"
     info "Downloading $url"
     if ! download "$url" "$tmp"; then
-        rm -rf "$(dirname "$tmp")"
-        die "Download failed. Check that release assets exist, pass --binary-url <url>, or use --from-source."
+        fail_clean "$tmp_dir" "Download failed. Check that release assets exist, pass --binary-url <url>, or use --from-source."
     fi
-    if [ "$DRY_RUN" = 0 ] && ! [ -s "$tmp" ]; then
-        die "The downloaded binary is empty."
+    if [ "$DRY_RUN" = 0 ]; then
+        if ! [ -s "$tmp" ]; then
+            fail_clean "$tmp_dir" "The downloaded binary is empty."
+        fi
+        if ! verify_sha256 "$tmp" "$expected" "$entry_name"; then
+            rm -rf "$tmp_dir"
+            exit 1
+        fi
+    else
+        printf '  [dry-run] verify SHA-256 of %s before installing\n' "$entry_name"
     fi
     BIN_SRC="$tmp"
-    DOWNLOAD_TMP="$(dirname "$tmp")"
+    DOWNLOAD_TMP="$tmp_dir"
     ok "Downloaded"
 }
 

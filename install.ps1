@@ -30,6 +30,7 @@ param(
     [string]$ServiceName = '',
     [string]$BinaryPath = '',
     [string]$BinaryUrl = '',
+    [string]$Checksum = '',
     [string]$Repo = 'konn-neko/The-Fing-Fucker-9000',
     [switch]$FromSource,
     [switch]$NoService,
@@ -71,7 +72,10 @@ Usage: install.ps1 [options]
   -DataDir <dir>             Data directory (database and settings).
   -ServiceName <name>        Service name (default: LanternAgent or LanternRelay).
   -BinaryPath <file>         Use a local lantern.exe instead of downloading.
-  -BinaryUrl <url>           Download lantern.exe from a custom URL.
+  -BinaryUrl <url>           Download lantern.exe from a custom URL (must serve
+                             SHA256SUMS next to it, or pass -Checksum).
+  -Checksum <sha256>         Expected SHA-256 hash of the downloaded lantern.exe.
+                             Default: read from the release's SHA256SUMS asset.
   -FromSource                Build from source (installs Rust, Node.js, Git if needed).
   -NoService                 Do not create a service or startup shortcut.
   -Machine                   Install for all users in Program Files as a service (needs Administrator).
@@ -298,35 +302,97 @@ function Ensure-SourcePrereqs {
 # ---------------------------------------------------------------------------
 $tempDownload = ''
 
+function Remove-FailedDownload {
+    param([string]$Path, [string]$Message)
+    Remove-Item -Force $Path -ErrorAction SilentlyContinue
+    Fail $Message
+}
+
 function Get-ReleaseBinary {
     param([string]$Destination)
     $url = ''
+    $releaseBase = ''
+    $asset = "lantern-windows-$arch.exe"
     if ($BinaryUrl) {
         $url = $BinaryUrl
     } else {
-        $asset = "lantern-windows-$arch.exe"
         if ($Version -eq 'latest') {
-            $url = "https://github.com/$Repo/releases/latest/download/$asset"
+            $releaseBase = "https://github.com/$Repo/releases/latest/download"
         } else {
             $tag = $Version
             if (-not $tag.StartsWith('v')) { $tag = "v$tag" }
-            $url = "https://github.com/$Repo/releases/download/$tag/$asset"
+            $releaseBase = "https://github.com/$Repo/releases/download/$tag"
         }
+        $url = "$releaseBase/$asset"
+    }
+    $urlPath = ($url -split '\?')[0]
+    $providedChecksum = $Checksum.Trim()
+    $entryName = $asset
+    $checksumUrl = ''
+    if (-not $releaseBase) {
+        $entryName = [System.IO.Path]::GetFileName($urlPath)
+        if (-not $providedChecksum) {
+            $schemeEnd = $urlPath.IndexOf('://')
+            if ($schemeEnd -ge 0) { $schemeEnd += 3 } else { $schemeEnd = 0 }
+            $lastSlash = $urlPath.LastIndexOf('/')
+            if ($lastSlash -lt $schemeEnd -or $lastSlash -eq ($urlPath.Length - 1)) {
+                Fail "Cannot find a SHA256SUMS file for $url. Pass -Checksum <sha256>, use -BinaryPath for a local file, or use -FromSource."
+            }
+            $checksumUrl = $urlPath.Substring(0, $lastSlash + 1) + 'SHA256SUMS'
+        }
+    } elseif (-not $providedChecksum) {
+        $checksumUrl = "$releaseBase/SHA256SUMS"
     }
     Write-Info "Downloading $url"
     if ($DryRun) {
         Write-Host "  [dry-run] download to $Destination" -ForegroundColor DarkGray
+        Write-Host "  [dry-run] verify SHA-256 of $entryName before installing" -ForegroundColor DarkGray
         return
     }
     New-Item -ItemType Directory -Force -Path (Split-Path $Destination) | Out-Null
     try {
         Invoke-WebRequest -Uri $url -OutFile $Destination -UseBasicParsing
     } catch {
-        Fail "Download failed ($($_.Exception.Message)). Check release assets, use -BinaryUrl or -FromSource."
+        Remove-FailedDownload -Path $Destination -Message "Download failed ($($_.Exception.Message)). Check release assets, use -BinaryUrl or -FromSource."
     }
     if (-not (Test-Path $Destination) -or ((Get-Item $Destination).Length -le 0)) {
-        Fail "Downloaded binary is empty."
+        Remove-FailedDownload -Path $Destination -Message "Downloaded binary is empty."
     }
+
+    $expected = $providedChecksum
+    if (-not $expected) {
+        $checksumFile = Join-Path $env:TEMP ("lantern-checksums-" + [Guid]::NewGuid().ToString('N') + ".txt")
+        $lines = @()
+        $checksumError = ''
+        try {
+            Invoke-WebRequest -Uri $checksumUrl -OutFile $checksumFile -UseBasicParsing
+            $lines = @(Get-Content -Path $checksumFile -ErrorAction Stop)
+        } catch {
+            $checksumError = $_.Exception.Message
+        } finally {
+            Remove-Item -Force $checksumFile -ErrorAction SilentlyContinue
+        }
+        if ($checksumError) {
+            Remove-FailedDownload -Path $Destination -Message "Could not download the SHA-256 checksum file ($checksumUrl): $checksumError. Pass -Checksum <sha256>, use -BinaryPath for a local file, or use -FromSource."
+        }
+        Write-Info "Checking SHA-256 against $checksumUrl"
+        foreach ($line in $lines) {
+            if ($line -match '^\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*$') {
+                if ($matches[2].Trim() -ieq $entryName) { $expected = $matches[1]; break }
+            }
+        }
+        if (-not $expected) {
+            Remove-FailedDownload -Path $Destination -Message "No SHA-256 entry for '$entryName' in $checksumUrl."
+        }
+    }
+    if ($expected -notmatch '^[0-9A-Fa-f]{64}$') {
+        Remove-FailedDownload -Path $Destination -Message "Invalid SHA-256 checksum '$expected'."
+    }
+    $actual = (Get-FileHash -Path $Destination -Algorithm SHA256).Hash
+    if ($actual -ine $expected) {
+        Remove-FailedDownload -Path $Destination -Message "SHA-256 checksum mismatch for $entryName. Expected $($expected.ToLower()), got $($actual.ToLower()). The download may be corrupted or tampered with; nothing was installed."
+    }
+    Write-Ok "SHA-256 verified: $entryName"
 }
 
 function Build-FromSource {

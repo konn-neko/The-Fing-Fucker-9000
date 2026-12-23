@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lantern</string>
+    <string name="background_channel_name">Background running</string>
+    <string name="background_channel_description">Shown while Lantern keeps scans and monitoring running in the background.</string>
+    <string name="background_notification_title">Lantern is running</string>
+    <string name="background_notification_text">Scans and monitoring stay on in the background</string>
+    <string name="background_notification_stop">Turn off</string>
+</resources>

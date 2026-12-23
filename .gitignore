@@ -1,0 +1,37 @@
+# Rust build output
+/target/
+/dist/
+
+# Local secrets and data
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+lantern-data/
+lantern-data-relay/
+
+# Frontend
+web/node_modules/
+web/dist/
+
+# Android / Gradle
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/keystore.properties
+android/app/src/main/jniLibs/
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

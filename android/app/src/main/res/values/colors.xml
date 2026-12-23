@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lantern_bg">#F6F4EF</color>
+    <color name="lantern_accent">#0D9488</color>
+    <color name="lantern_ink">#18201F</color>
+    <color name="lantern_muted">#64716F</color>
+    <color name="lantern_white">#FFFFFF</color>
+</resources>

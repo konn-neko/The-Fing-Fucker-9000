@@ -1,0 +1,30 @@
+[Unit]
+Description=Lantern cloud relay (agent tunnels + fleet portal)
+Documentation=https://github.com/konn-neko/The-Fing-Fucker-9000
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lantern
+Group=lantern
+Environment=LANTERN_DATA_DIR=/var/lib/lantern-relay
+EnvironmentFile=-/etc/lantern/relay.env
+# Run behind a TLS reverse proxy on the same host. Agents dial out to
+# wss://relay.example.com/relay/v1/agent through the proxy.
+ExecStart=/usr/local/bin/lantern relay --bind 127.0.0.1 --port 9100 --trust-proxy --public-url https://relay.example.com
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/lantern-relay
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

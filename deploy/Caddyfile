@@ -1,0 +1,20 @@
+# Caddyfile sample for Lantern.
+# Caddy obtains and renews HTTPS certificates automatically and proxies
+# WebSocket upgrades without extra configuration.
+#
+# 1. Replace the two hostnames with real DNS names pointing at this server.
+# 2. Start the agent and/or relay on loopback (see deploy/*.service).
+# 3. Run: caddy run --config /etc/caddy/Caddyfile
+#
+# Agent:  lantern serve --bind 127.0.0.1 --port 9000 --trust-proxy --public-url https://lantern.example.com
+# Relay:  lantern relay --bind 127.0.0.1 --port 9100 --trust-proxy --public-url https://relay.example.com
+
+lantern.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:9000
+}
+
+relay.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:9100
+}

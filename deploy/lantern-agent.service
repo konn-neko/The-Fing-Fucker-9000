@@ -1,0 +1,36 @@
+[Unit]
+Description=Lantern network agent (discovery, monitoring, diagnostics, web UI)
+Documentation=https://github.com/konn-neko/The-Fing-Fucker-9000
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lantern
+Group=lantern
+Environment=LANTERN_DATA_DIR=/var/lib/lantern
+EnvironmentFile=-/etc/lantern/agent.env
+# Listening on loopback keeps traffic private. Caddy/Nginx terminate TLS and
+# forward to this port. For direct LAN access, change --bind 127.0.0.1 in
+# ExecStart to --bind 0.0.0.0 (CLI flags override environment variables).
+ExecStart=/usr/local/bin/lantern serve --bind 127.0.0.1 --port 9000 --trust-proxy
+Restart=on-failure
+RestartSec=3
+
+# Raw sockets let ping/ARP/mDNS discovery work without full root.
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+NoNewPrivileges=true
+
+# Hardening: only the data directory is writable.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/lantern
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

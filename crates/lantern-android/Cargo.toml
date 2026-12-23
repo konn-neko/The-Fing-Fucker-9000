@@ -1,0 +1,18 @@
+[package]
+name = "lantern-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Android JNI wrapper that runs the Lantern agent in-process for the Android app"
+
+[lib]
+name = "lantern_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+lantern-server = { path = "../lantern-server" }
+jni = "0.21"
+tokio.workspace = true
+tracing.workspace = true
+axum.workspace = true
+serde.workspace = true

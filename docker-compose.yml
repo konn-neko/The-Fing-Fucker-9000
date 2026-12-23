@@ -1,0 +1,65 @@
+# Lantern: self-hosted agent and cloud relay in Docker.
+#
+#   cp .env.example .env        # optional: admin seed and relay public URL
+#   docker compose up -d --build
+#
+# Both services bind to 127.0.0.1 on the host. Put Caddy or Nginx in front
+# for HTTPS (see deploy/Caddyfile and deploy/nginx-*.conf). Change the port
+# mappings to "9000:9000" / "9100:9100" only if you really want direct LAN or
+# internet exposure without a reverse proxy.
+#
+# A `.env` file next to this file is passed into the containers (for example
+# LANTERN_ADMIN_PASSWORD to seed the first admin account) and is used for
+# ${LANTERN_RELAY_PUBLIC_URL} below. Set
+# LANTERN_RELAY_PUBLIC_URL=https://relay.example.com in .env before exposing
+# the relay, or enroll commands will not contain your real wss:// URL.
+# The optional env_file form needs Docker Compose v2.24 or newer.
+#
+# Agent and relay are independent. Copy or delete the service you do not need.
+
+services:
+  lantern-agent:
+    build: .
+    image: lantern:local
+    container_name: lantern-agent
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    command: ["serve", "--bind", "0.0.0.0", "--port", "9000", "--trust-proxy"]
+    environment:
+      LANTERN_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:9000:9000"
+    volumes:
+      - lantern-agent-data:/data
+
+  lantern-relay:
+    build: .
+    image: lantern:local
+    container_name: lantern-relay
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    # The public URL comes from .env (LANTERN_RELAY_PUBLIC_URL) so generated
+    # enroll commands contain a reachable wss:// URL.
+    command:
+      - relay
+      - --bind
+      - 0.0.0.0
+      - --port
+      - "9100"
+      - --trust-proxy
+      - --public-url
+      - "${LANTERN_RELAY_PUBLIC_URL:-http://localhost:9100}"
+    environment:
+      LANTERN_DATA_DIR: /data
+    ports:
+      - "127.0.0.1:9100:9100"
+    volumes:
+      - lantern-relay-data:/data
+
+volumes:
+  lantern-agent-data:
+  lantern-relay-data:

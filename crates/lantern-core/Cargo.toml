@@ -1,0 +1,25 @@
+[package]
+name = "lantern-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-platform network discovery, identification and diagnostics engine for Lantern"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+rand.workspace = true
+tracing.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+flate2.workspace = true
+ipnet.workspace = true
+socket2.workspace = true
+if-addrs.workspace = true
+hickory-resolver.workspace = true
+hostname.workspace = true

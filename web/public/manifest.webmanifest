@@ -1,0 +1,12 @@
+{
+  "name": "Lantern",
+  "short_name": "Lantern",
+  "description": "See every device on your network. Self-hosted or through a cloud relay.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0c1211",
+  "theme_color": "#0f1716",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

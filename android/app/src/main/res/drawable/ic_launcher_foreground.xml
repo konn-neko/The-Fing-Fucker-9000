@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Lantern body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,42 h20 a4,4 0 0 1 4,4 v18 a4,4 0 0 1 -4,4 h-20 a4,4 0 0 1 -4,-4 v-18 a4,4 0 0 1 4,-4 z" />
+    <!-- Lantern cap -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49,34 h10 a3,3 0 0 1 3,3 v3 h-16 v-3 a3,3 0 0 1 3,-3 z" />
+    <!-- Light core (teal cut-out) -->
+    <path
+        android:fillColor="#0D9488"
+        android:pathData="M54,49 a5,5 0 1 1 0,10 a5,5 0 1 1 0,-10 z" />
+    <!-- Signal waves -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M36,47 a11,11 0 0 0 0,14" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M72,47 a11,11 0 0 1 0,14" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M28,41 a20,20 0 0 0 0,26" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M80,41 a20,20 0 0 1 0,26" />
+</vector>

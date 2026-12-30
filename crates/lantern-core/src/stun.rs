@@ -97,7 +97,7 @@ pub fn parse_binding_response(packet: &[u8], txid: &[u8; 12]) -> Option<ParsedSt
         return None;
     }
     let length = u16::from_be_bytes([packet[2], packet[3]]) as usize;
-    if &packet[4..8] != &MAGIC_COOKIE.to_be_bytes() || &packet[8..20] != txid {
+    if packet[4..8] != MAGIC_COOKIE.to_be_bytes() || &packet[8..20] != txid {
         return None;
     }
     let end = (20 + length).min(packet.len());
@@ -148,7 +148,9 @@ pub async fn stun_binding(server: &str, timeout_ms: u64) -> Result<StunBinding, 
     } else {
         SocketAddr::from(([0u16; 8], 0))
     };
-    let sock = UdpSocket::bind(bind_addr).await.map_err(|e| e.to_string())?;
+    let sock = UdpSocket::bind(bind_addr)
+        .await
+        .map_err(|e| e.to_string())?;
     sock.connect(target).await.map_err(|e| e.to_string())?;
     let local = sock.local_addr().map_err(|e| e.to_string())?;
     let mut txid = [0u8; 12];
@@ -277,7 +279,8 @@ fn build_report(results: Vec<StunServerResult>) -> StunReport {
         (
             "unknown",
             false,
-            "Only one STUN server answered, so mapping behaviour could not be compared.".to_string(),
+            "Only one STUN server answered, so mapping behaviour could not be compared."
+                .to_string(),
         )
     } else {
         (

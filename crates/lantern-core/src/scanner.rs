@@ -8,9 +8,10 @@ use crate::discovery::{
 };
 use crate::identify::{classify_device, profile_ports, ClassifyInput, LIVENESS_PORTS};
 use crate::model::{
-    new_id, now_ms, os_label, Device, FeatureFlags, PortInfo, ScanProfile, ScanProgress, ServiceInfo,
+    new_id, now_ms, os_label, Device, FeatureFlags, PortInfo, ScanProfile, ScanProgress,
+    ServiceInfo,
 };
-use crate::net_info::{default_gateway, local_ipv4_interfaces, read_arp_table};
+use crate::net_info::{default_gateway, local_ipv4_interfaces, read_arp_table, ArpEntry};
 use crate::tools::{ping, scan_ports_on_host};
 use crate::vendor::{is_randomized_mac, lookup_vendor};
 use futures::future::join_all;
@@ -129,8 +130,16 @@ pub fn expand_target_spec(spec: &str, max_hosts: usize) -> Result<Vec<Ipv4Addr>,
     let prefix = net.prefix_len();
     let first = u32::from(net.network());
     let last = u32::from(net.broadcast());
-    let start = if prefix >= 31 { first } else { first.saturating_add(1) };
-    let end = if prefix >= 31 { last } else { last.saturating_sub(1) };
+    let start = if prefix >= 31 {
+        first
+    } else {
+        first.saturating_add(1)
+    };
+    let end = if prefix >= 31 {
+        last
+    } else {
+        last.saturating_sub(1)
+    };
     if end < start {
         return Err(format!("CIDR '{spec}' has no usable host addresses"));
     }
@@ -193,7 +202,9 @@ fn auto_network(max_hosts: usize) -> Result<(String, Vec<Ipv4Addr>, String), Str
         .filter(|i| !i.is_loopback && !i.ip.is_link_local())
         .collect();
     if candidates.is_empty() {
-        return Err("no active IPv4 network interface was found. Specify a target CIDR manually.".into());
+        return Err(
+            "no active IPv4 network interface was found. Specify a target CIDR manually.".into(),
+        );
     }
     let (gw, gw_iface) = default_gateway();
     let primary = candidates
@@ -320,7 +331,8 @@ pub async fn run_scan(
     let features = &options.features;
 
     emit(&progress, "resolving", 2, "Resolving scan targets", 0, 0, 0);
-    let (ip_list, target_labels, target_note) = resolve_scan_targets(profile, &options.targets).await?;
+    let (ip_list, target_labels, target_note) =
+        resolve_scan_targets(profile, &options.targets).await?;
     let total = ip_list.len();
     let allowed: HashSet<Ipv4Addr> = ip_list.iter().copied().collect();
     let timeout_ms = profile.timeout_ms.clamp(100, 10_000);
@@ -337,27 +349,25 @@ pub async fn run_scan(
     if is_cancelled(&cancel) {
         return Err(ScanError::Cancelled);
     }
-    emit(
-        &progress,
-        "resolving",
-        4,
-        target_note.clone(),
-        0,
-        total,
-        0,
-    );
+    emit(&progress, "resolving", 4, target_note.clone(), 0, total, 0);
 
     // ---------------- Phase 1: ICMP sweep + passive multicast discovery ----------------
     let mut hosts_map: BTreeMap<Ipv4Addr, HostAccum> = BTreeMap::new();
-    let self_ips: Vec<Ipv4Addr> = local_ipv4_interfaces()
+    let self_ifaces: Vec<(Ipv4Addr, Option<String>)> = local_ipv4_interfaces()
         .into_iter()
         .filter(|i| !i.is_loopback && allowed.contains(&i.ip))
-        .map(|i| i.ip)
+        .map(|i| (i.ip, i.mac))
         .collect();
+    let self_ips: Vec<Ipv4Addr> = self_ifaces.iter().map(|(ip, _)| *ip).collect();
     let (gateway_ip, _gw_iface) = default_gateway();
-    for ip in &self_ips {
+    for (ip, mac) in &self_ifaces {
         let h = hosts_map.entry(*ip).or_default();
         h.source("self");
+        // ARP tables never list this host itself, so take its MAC from the
+        // network interface.
+        if h.mac.is_none() {
+            h.mac = mac.clone();
+        }
     }
 
     let ping_done = Arc::new(AtomicUsize::new(0));
@@ -533,16 +543,7 @@ pub async fn run_scan(
 
     // ARP / neighbour table (fresh entries were populated by the ping sweep).
     if profile.passive_arp {
-        for entry in read_arp_table() {
-            if !allowed.contains(&entry.ip) {
-                continue;
-            }
-            let h = hosts_map.entry(entry.ip).or_default();
-            h.source("arp");
-            if h.mac.is_none() {
-                h.mac = Some(entry.mac);
-            }
-        }
+        merge_arp_entries(&mut hosts_map, read_arp_table(), &allowed, false);
     }
 
     // ---------------- Phase 2: TCP liveness for hosts ICMP could not reach ----------------
@@ -564,7 +565,7 @@ pub async fn run_scan(
                 0,
             );
             let live_ports: Vec<u16> = LIVENESS_PORTS.iter().copied().take(8).collect();
-            let live_timeout = timeout_ms.min(450).max(80);
+            let live_timeout = timeout_ms.clamp(80, 450);
             let hits: Vec<Ipv4Addr> = stream::iter(need.clone())
                 .map(|ip| {
                     let live_ports = live_ports.clone();
@@ -753,10 +754,9 @@ pub async fn run_scan(
             .map(|(ip, ports)| {
                 let client = client.clone();
                 async move {
-                    match http_fingerprint(&client, IpAddr::V4(ip), &ports).await {
-                        Some(fp) => Some((ip, fp)),
-                        None => None,
-                    }
+                    http_fingerprint(&client, IpAddr::V4(ip), &ports)
+                        .await
+                        .map(|fp| (ip, fp))
                 }
             })
             .buffer_unordered(16)
@@ -776,7 +776,11 @@ pub async fn run_scan(
                         }
                     }
                     if p.service == "unknown" || p.service == "http" || p.service == "https" {
-                        let scheme = if fp.port == 443 || fp.port == 8443 { "https" } else { "http" };
+                        let scheme = if fp.port == 443 || fp.port == 8443 {
+                            "https"
+                        } else {
+                            "http"
+                        };
                         p.service = scheme.to_string();
                     }
                 }
@@ -785,6 +789,31 @@ pub async fn run_scan(
     }
     if is_cancelled(&cancel) {
         return Err(ScanError::Cancelled);
+    }
+
+    // Large subnets (for example /20) can overflow the kernel ARP cache during
+    // the ping sweep, so entries for hosts found early are evicted before the
+    // first ARP read. Refresh the table after probing: hosts that are still
+    // alive and missing a MAC get one quick ping to repopulate their entry, then
+    // the neighbour table is read again. This fills MACs for online devices
+    // and converts old IP-keyed records to MAC-keyed ones on the next merge.
+    if profile.passive_arp {
+        let missing: Vec<Ipv4Addr> = hosts_map
+            .iter()
+            .filter(|(_, h)| h.alive() && h.mac.is_none())
+            .map(|(ip, _)| *ip)
+            .collect();
+        if !missing.is_empty() && !passive_mode {
+            stream::iter(missing)
+                .for_each_concurrent(64, |ip| async move {
+                    let _ = ping(&ip.to_string(), Some(1)).await;
+                })
+                .await;
+        }
+        if is_cancelled(&cancel) {
+            return Err(ScanError::Cancelled);
+        }
+        merge_arp_entries(&mut hosts_map, read_arp_table(), &allowed, true);
     }
 
     // ---------------- Phase 6: Identification ----------------
@@ -834,9 +863,7 @@ pub async fn run_scan(
         if is_gateway && device_type != "router" {
             device_type = "router".into();
         }
-        let id = mac
-            .clone()
-            .unwrap_or_else(|| format!("ip:{ip}"));
+        let id = mac.clone().unwrap_or_else(|| format!("ip:{ip}"));
         let mut discovery_sources: Vec<String> = h.sources.iter().cloned().collect();
         if is_self && !discovery_sources.iter().any(|s| s == "self") {
             discovery_sources.push("self".into());
@@ -875,8 +902,7 @@ pub async fn run_scan(
     }
     // Stable ordering by IPv4 address.
     devices.sort_by_key(|d| {
-        d.ip
-            .as_deref()
+        d.ip.as_deref()
             .and_then(|s| s.parse::<Ipv4Addr>().ok())
             .map(u32::from)
             .unwrap_or(u32::MAX)
@@ -906,6 +932,29 @@ pub async fn run_scan(
     })
 }
 
+/// Merge neighbour-table entries into the host map. When `only_existing` is
+/// true, entries only fill MACs for hosts already collected by the scan.
+fn merge_arp_entries(
+    hosts_map: &mut BTreeMap<Ipv4Addr, HostAccum>,
+    entries: Vec<ArpEntry>,
+    allowed: &HashSet<Ipv4Addr>,
+    only_existing: bool,
+) {
+    for entry in entries {
+        if !allowed.contains(&entry.ip) {
+            continue;
+        }
+        if only_existing && !hosts_map.contains_key(&entry.ip) {
+            continue;
+        }
+        let h = hosts_map.entry(entry.ip).or_default();
+        h.source("arp");
+        if h.mac.is_none() {
+            h.mac = Some(entry.mac);
+        }
+    }
+}
+
 impl HostAccum {
     fn hostname_candidate(&self) -> Option<String> {
         self.mdns_name
@@ -919,7 +968,12 @@ impl HostAccum {
 pub fn validate_profile(profile: &mut ScanProfile) -> Result<(), String> {
     profile.sanitize();
     let _ = profile_ports(profile, true)?;
-    if let Some(target) = profile.target.as_deref().map(str::trim).filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("auto")) {
+    if let Some(target) = profile
+        .target
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && !t.eq_ignore_ascii_case("auto"))
+    {
         if target.contains('/') || target.parse::<Ipv4Addr>().is_ok() {
             let _ = expand_target_spec(target, profile.max_hosts.clamp(1, 65_536))?;
         }
@@ -949,7 +1003,10 @@ mod tests {
     fn expands_single_and_point_to_point() {
         assert_eq!(expand_target_spec("10.0.0.5", 10).unwrap().len(), 1);
         assert_eq!(expand_target_spec("10.0.0.4/31", 10).unwrap().len(), 2);
-        assert_eq!(expand_target_spec("10.0.0.7/32", 10).unwrap()[0].to_string(), "10.0.0.7");
+        assert_eq!(
+            expand_target_spec("10.0.0.7/32", 10).unwrap()[0].to_string(),
+            "10.0.0.7"
+        );
     }
 
     #[test]

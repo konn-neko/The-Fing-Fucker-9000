@@ -226,7 +226,8 @@ fn default_agent_data_dir() -> PathBuf {
     }
     #[cfg(windows)]
     {
-        if let Some(base) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA")) {
+        if let Some(base) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))
+        {
             return PathBuf::from(base).join("Lantern");
         }
     }
@@ -323,13 +324,22 @@ async fn run(cli: Cli) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 fn print_bind_hints(bind: IpAddr, port: u16, public_url: Option<&str>) {
-    println!("  Local:   http://{}:{port}", if bind.is_unspecified() { if bind.is_ipv4() { "127.0.0.1".into() } else { "[::1]".into() } } else { bind.to_string() });
-    if bind.is_unspecified() || bind.is_loopback() {
+    println!(
+        "  Local:   http://{}:{port}",
         if bind.is_unspecified() {
-            for iface in net_info::local_ipv4_interfaces() {
-                if !iface.is_loopback && !iface.ip.is_link_local() {
-                    println!("  Network: http://{}:{port}", iface.ip);
-                }
+            if bind.is_ipv4() {
+                "127.0.0.1".into()
+            } else {
+                "[::1]".into()
+            }
+        } else {
+            bind.to_string()
+        }
+    );
+    if bind.is_unspecified() {
+        for iface in net_info::local_ipv4_interfaces() {
+            if !iface.is_loopback && !iface.ip.is_link_local() {
+                println!("  Network: http://{}:{port}", iface.ip);
             }
         }
     }
@@ -355,7 +365,9 @@ async fn cmd_serve(cli: &Cli, args: &ServeArgs) -> Result<(), String> {
     println!("  Data:    {}", data_dir.display());
     print_bind_hints(args.bind, actual_port, args.public_url.as_deref());
     if args.no_auth {
-        println!("  Auth:    DISABLED (--no-auth). Anyone who can reach this port has admin access.");
+        println!(
+            "  Auth:    DISABLED (--no-auth). Anyone who can reach this port has admin access."
+        );
     } else {
         let needs_setup = lantern_server::auth::user_count(&state.db).unwrap_or(0) == 0;
         println!(
@@ -370,7 +382,14 @@ async fn cmd_serve(cli: &Cli, args: &ServeArgs) -> Result<(), String> {
     if args.public_url.is_none() && args.bind.is_loopback() {
         println!("  Access:  localhost only. For LAN access use --bind 0.0.0.0, or put a reverse proxy in front.");
     }
-    println!("  Proxy:   trusted X-Forwarded-* headers are {}", if args.trust_proxy { "ON" } else { "off (pass --trust-proxy behind Caddy/Nginx)" });
+    println!(
+        "  Proxy:   trusted X-Forwarded-* headers are {}",
+        if args.trust_proxy {
+            "ON"
+        } else {
+            "off (pass --trust-proxy behind Caddy/Nginx)"
+        }
+    );
     if args.map_port {
         if args.bind.is_loopback() {
             println!("  NAT:     --map-port only helps when the agent listens on 0.0.0.0; binding to loopback.");
@@ -383,10 +402,13 @@ async fn cmd_serve(cli: &Cli, args: &ServeArgs) -> Result<(), String> {
     }
     println!("Press Ctrl+C to stop.");
     let app = build_router(state);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|e| format!("server error: {e}"))
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .map_err(|e| format!("server error: {e}"))
 }
 
 async fn cmd_relay(cli: &Cli, args: &RelayArgs) -> Result<(), String> {
@@ -421,10 +443,13 @@ async fn cmd_relay(cli: &Cli, args: &RelayArgs) -> Result<(), String> {
     }
     println!("Press Ctrl+C to stop.");
     let app = build_router(state);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|e| format!("server error: {e}"))
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .map_err(|e| format!("server error: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -432,8 +457,13 @@ async fn cmd_relay(cli: &Cli, args: &RelayArgs) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 async fn cmd_scan(args: &ScanArgs) -> Result<(), String> {
-    let mut profile = ScanProfile::builtin(&args.profile.to_ascii_lowercase())
-        .ok_or_else(|| format!("unknown profile '{}'. Use quick, balanced, deep, passive or quiet.", args.profile))?;
+    let mut profile =
+        ScanProfile::builtin(&args.profile.to_ascii_lowercase()).ok_or_else(|| {
+            format!(
+                "unknown profile '{}'. Use quick, balanced, deep, passive or quiet.",
+                args.profile
+            )
+        })?;
     if let Some(ports) = &args.ports {
         profile.ports = ports.clone();
     }
@@ -482,7 +512,15 @@ async fn cmd_scan(args: &ScanArgs) -> Result<(), String> {
         .flatten()
         .collect::<Vec<_>>()
         .join(", ");
-        println!("{}  {}", d.display_name(), if flags.is_empty() { String::new() } else { format!("({flags})") });
+        println!(
+            "{}  {}",
+            d.display_name(),
+            if flags.is_empty() {
+                String::new()
+            } else {
+                format!("({flags})")
+            }
+        );
         println!(
             "    IP {:<16} MAC {:<18} Type {} / {}",
             d.ip.clone().unwrap_or_else(|| "-".into()),
@@ -503,7 +541,12 @@ async fn cmd_scan(args: &ScanArgs) -> Result<(), String> {
             println!("    Ports:  {ports}");
         }
         if !d.services.is_empty() {
-            let svcs = d.services.iter().map(|s| s.name.clone()).collect::<Vec<_>>().join(", ");
+            let svcs = d
+                .services
+                .iter()
+                .map(|s| s.name.clone())
+                .collect::<Vec<_>>()
+                .join(", ");
             println!("    Services: {svcs}");
         }
         println!("    Seen via: {}", d.discovery_sources.join(", "));
@@ -518,22 +561,48 @@ async fn cmd_network(flag: &JsonFlag) -> Result<(), String> {
         print_json(&serde_json::json!({ "info": info, "stun": report }));
         return Ok(());
     }
-    println!("Host:       {} ({}, {})", info.hostname, info.os_label, info.arch);
+    println!(
+        "Host:       {} ({}, {})",
+        info.hostname, info.os_label, info.arch
+    );
     if let Some(name) = &info.primary_interface {
-        println!("Primary:    {} ({})", name, info.primary_ip.clone().unwrap_or_default());
+        println!(
+            "Primary:    {} ({})",
+            name,
+            info.primary_ip.clone().unwrap_or_default()
+        );
     }
     if let Some(subnet) = &info.subnet {
         println!("Subnet:     {subnet}");
     }
-    println!("Gateway:    {}", info.gateway.clone().unwrap_or_else(|| "not found".into()));
-    println!("DNS:        {}", if info.dns_servers.is_empty() { "not found".into() } else { info.dns_servers.join(", ") });
-    println!("Public IP:  {}{}", info.public_ip.clone().unwrap_or_else(|| "unknown".into()), info.public_ip_source.as_ref().map(|s| format!(" (via {s})")).unwrap_or_default());
+    println!(
+        "Gateway:    {}",
+        info.gateway.clone().unwrap_or_else(|| "not found".into())
+    );
+    println!(
+        "DNS:        {}",
+        if info.dns_servers.is_empty() {
+            "not found".into()
+        } else {
+            info.dns_servers.join(", ")
+        }
+    );
+    println!(
+        "Public IP:  {}{}",
+        info.public_ip.clone().unwrap_or_else(|| "unknown".into()),
+        info.public_ip_source
+            .as_ref()
+            .map(|s| format!(" (via {s})"))
+            .unwrap_or_default()
+    );
     if let Some(w) = &info.wifi {
         println!(
             "Wi-Fi:      {} on {} · {}% · channel {}",
             w.ssid,
             w.interface,
-            w.signal_percent.map(|p| p.to_string()).unwrap_or_else(|| "?".into()),
+            w.signal_percent
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "?".into()),
             w.channel.clone().unwrap_or_else(|| "?".into())
         );
     }
@@ -547,7 +616,13 @@ async fn cmd_network(flag: &JsonFlag) -> Result<(), String> {
             i.name,
             i.ipv4.join(", "),
             i.cidr.clone().unwrap_or_default(),
-            if i.is_loopback { "loopback" } else if i.is_private { "private" } else { "public" }
+            if i.is_loopback {
+                "loopback"
+            } else if i.is_private {
+                "private"
+            } else {
+                "public"
+            }
         );
     }
     Ok(())
@@ -563,14 +638,34 @@ async fn cmd_stun(args: &StunArgs) -> Result<(), String> {
     if args.output.json {
         print_json(&report);
     } else {
-        println!("Public address: {}", report.mapped_address.clone().unwrap_or_else(|| "unknown".into()));
-        println!("Local address:  {}", report.local_address.clone().unwrap_or_else(|| "unknown".into()));
-        println!("NAT type:       {} (consistent mapping: {})", report.nat_type, report.consistent_mapping);
+        println!(
+            "Public address: {}",
+            report
+                .mapped_address
+                .clone()
+                .unwrap_or_else(|| "unknown".into())
+        );
+        println!(
+            "Local address:  {}",
+            report
+                .local_address
+                .clone()
+                .unwrap_or_else(|| "unknown".into())
+        );
+        println!(
+            "NAT type:       {} (consistent mapping: {})",
+            report.nat_type, report.consistent_mapping
+        );
         println!("{}", report.note);
         println!();
         for s in &report.servers {
             match (&s.mapped_address, &s.error) {
-                (Some(m), _) => println!("  {:<32} -> {:<24} {} ms", s.server, m, s.rtt_ms.unwrap_or(0)),
+                (Some(m), _) => println!(
+                    "  {:<32} -> {:<24} {} ms",
+                    s.server,
+                    m,
+                    s.rtt_ms.unwrap_or(0)
+                ),
                 (None, Some(e)) => println!("  {:<32} -> failed: {e}", s.server),
                 _ => {}
             }
@@ -597,7 +692,10 @@ async fn cmd_ping(args: &PingArgs) -> Result<(), String> {
             result.sent,
             result.received,
             result.loss_percent,
-            result.avg_ms.map(|a| format!(", avg {a:.2} ms")).unwrap_or_default()
+            result
+                .avg_ms
+                .map(|a| format!(", avg {a:.2} ms"))
+                .unwrap_or_default()
         );
     }
     if result.received == 0 {
@@ -629,12 +727,16 @@ async fn cmd_dns(args: &DnsArgs) -> Result<(), String> {
 }
 
 async fn cmd_ports(args: &PortsArgs) -> Result<(), String> {
-    let result = tools::port_scan(&args.host, Some(&args.ports), Some(args.timeout_ms), None).await?;
+    let result =
+        tools::port_scan(&args.host, Some(&args.ports), Some(args.timeout_ms), None).await?;
     if args.output.json {
         print_json(&result);
     } else {
         if result.ports.is_empty() {
-            println!("No open TCP ports found on {} among {} scanned.", result.host, result.scanned);
+            println!(
+                "No open TCP ports found on {} among {} scanned.",
+                result.host, result.scanned
+            );
         }
         for p in &result.ports {
             println!(
@@ -644,7 +746,12 @@ async fn cmd_ports(args: &PortsArgs) -> Result<(), String> {
                 p.banner.clone().unwrap_or_default()
             );
         }
-        println!("\n{} open of {} scanned in {} ms", result.ports.len(), result.scanned, result.duration_ms);
+        println!(
+            "\n{} open of {} scanned in {} ms",
+            result.ports.len(),
+            result.scanned,
+            result.duration_ms
+        );
     }
     Ok(())
 }
@@ -664,20 +771,31 @@ async fn cmd_wol(args: &WolArgs) -> Result<(), String> {
     if args.output.json {
         print_json(&serde_json::json!({ "mac": args.mac, "targets": targets }));
     } else {
-        println!("Magic packet for {} sent to: {}", args.mac, targets.join(", "));
+        println!(
+            "Magic packet for {} sent to: {}",
+            args.mac,
+            targets.join(", ")
+        );
     }
     Ok(())
 }
 
 async fn cmd_speedtest(args: &SpeedArgs) -> Result<(), String> {
-    eprintln!("Running speed test (up to {}s download + {}s upload)…", args.duration.clamp(3, 12), args.duration.clamp(3, 12));
+    eprintln!(
+        "Running speed test (up to {}s download + {}s upload)…",
+        args.duration.clamp(3, 12),
+        args.duration.clamp(3, 12)
+    );
     let result = tools::speedtest(Some(args.duration)).await?;
     if args.output.json {
         print_json(&result);
     } else {
         println!("Download: {:.2} Mbps", result.download_mbps);
         println!("Upload:   {:.2} Mbps", result.upload_mbps);
-        println!("Ping:     {:.1} ms (jitter {:.1} ms)", result.ping_ms, result.jitter_ms);
+        println!(
+            "Ping:     {:.1} ms (jitter {:.1} ms)",
+            result.ping_ms, result.jitter_ms
+        );
         println!("Server:   {}", result.server);
     }
     Ok(())
@@ -695,20 +813,26 @@ fn cmd_enroll(cli: &Cli, args: &EnrollArgs) -> Result<(), String> {
     println!("  Data:     {}", data_dir.display());
     println!();
     println!("Start (or restart) the agent: lantern serve");
-    println!("The agent will connect outbound to {base}/relay/v1/agent — no port forwarding is needed.");
+    println!(
+        "The agent will connect outbound to {base}/relay/v1/agent — no port forwarding is needed."
+    );
     Ok(())
 }
 
 fn cmd_reset_password(cli: &Cli, args: &ResetPasswordArgs) -> Result<(), String> {
     let data_dir = agent_data_dir(cli);
-    std::fs::create_dir_all(&data_dir).map_err(|e| format!("could not create data directory: {e}"))?;
+    std::fs::create_dir_all(&data_dir)
+        .map_err(|e| format!("could not create data directory: {e}"))?;
     let db = lantern_core::Db::open(&data_dir.join("lantern.db"))?;
     if lantern_server::auth::user_count(&db)? == 0 {
         let user = lantern_server::auth::create_user(&db, &args.username, &args.password, "admin")?;
         println!("Created admin user '{}'.", user.username);
     } else {
         lantern_server::auth::reset_user_password(&db, &args.username, &args.password)?;
-        println!("Password updated for '{}'. All existing sessions were signed out.", args.username);
+        println!(
+            "Password updated for '{}'. All existing sessions were signed out.",
+            args.username
+        );
     }
     println!("Start or restart the agent, then sign in with the new password.");
     Ok(())

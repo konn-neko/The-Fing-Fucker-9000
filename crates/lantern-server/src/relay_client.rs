@@ -71,6 +71,12 @@ impl RelayClient {
     }
 }
 
+impl Default for RelayClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Normalize a relay URL to a ws:// or wss:// base URL without a trailing slash.
 /// Accepts user-friendly https:// and http:// URLs and strips a trailing
 /// `/relay/v1/agent` path if the operator pasted the full endpoint.
@@ -79,9 +85,9 @@ pub fn normalize_relay_url(input: &str) -> Result<String, String> {
     if raw.is_empty() {
         return Err("relay URL is empty".into());
     }
-    let (scheme, rest) = raw
-        .split_once("://")
-        .ok_or_else(|| "relay URL must start with wss://, ws://, https:// or http://".to_string())?;
+    let (scheme, rest) = raw.split_once("://").ok_or_else(|| {
+        "relay URL must start with wss://, ws://, https:// or http://".to_string()
+    })?;
     let ws_scheme = match scheme.to_ascii_lowercase().as_str() {
         "https" | "wss" => "wss",
         "http" | "ws" => "ws",
@@ -105,7 +111,12 @@ pub fn normalize_relay_url(input: &str) -> Result<String, String> {
 }
 
 pub fn is_plausible_relay_token(token: &str) -> bool {
-    token.starts_with("lr_") && token.len() >= 24 && token.len() <= 200 && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    token.starts_with("lr_")
+        && token.len() >= 24
+        && token.len() <= 200
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn tunnel_url(base: &str) -> String {
@@ -148,18 +159,27 @@ pub async fn apply_config(state: &Arc<AppState>, cfg: RelayConfig) {
             inner.status.last_error = Some("Invalid relay URL".into());
         }
         drop(inner);
-        state.broadcast("relay.updated", serde_json::to_value(state.relay_client.status().await).unwrap_or_default());
+        state.broadcast(
+            "relay.updated",
+            serde_json::to_value(state.relay_client.status().await).unwrap_or_default(),
+        );
         return;
     };
     if !cfg.enabled {
         drop(inner);
-        state.broadcast("relay.updated", serde_json::to_value(state.relay_client.status().await).unwrap_or_default());
+        state.broadcast(
+            "relay.updated",
+            serde_json::to_value(state.relay_client.status().await).unwrap_or_default(),
+        );
         return;
     }
     if !have_token {
         inner.status.last_error = Some("An enrollment token is required to connect".into());
         drop(inner);
-        state.broadcast("relay.updated", serde_json::to_value(state.relay_client.status().await).unwrap_or_default());
+        state.broadcast(
+            "relay.updated",
+            serde_json::to_value(state.relay_client.status().await).unwrap_or_default(),
+        );
         return;
     }
     let cancel = CancellationToken::new();
@@ -170,7 +190,10 @@ pub async fn apply_config(state: &Arc<AppState>, cfg: RelayConfig) {
     tokio::spawn(async move {
         relay_client_loop(weak, base, cfg.token, generation, cancel).await;
     });
-    state.broadcast("relay.updated", serde_json::to_value(state.relay_client.status().await).unwrap_or_default());
+    state.broadcast(
+        "relay.updated",
+        serde_json::to_value(state.relay_client.status().await).unwrap_or_default(),
+    );
 }
 
 #[derive(Debug)]
@@ -199,7 +222,10 @@ async fn relay_client_loop(
         let result = run_tunnel(&state, &url, &token, meta, generation, &cancel).await;
         match result {
             Ok(TunnelExit::Stopped) => {
-                let _ = state.relay_client.update_status(generation, |s| s.connected = false).await;
+                let _ = state
+                    .relay_client
+                    .update_status(generation, |s| s.connected = false)
+                    .await;
                 break;
             }
             Ok(TunnelExit::Fatal(reason)) => {
@@ -338,7 +364,8 @@ async fn run_tunnel(
     );
     request.headers_mut().insert(
         "User-Agent",
-        HeaderValue::from_str(&format!("Lantern-Agent/{}", state.version)).map_err(|e| e.to_string())?,
+        HeaderValue::from_str(&format!("Lantern-Agent/{}", state.version))
+            .map_err(|e| e.to_string())?,
     );
     let connect_fut = connect_async(request);
     let ws = tokio::select! {
@@ -364,6 +391,8 @@ async fn run_tunnel(
 
     let conn_cancel = CancellationToken::new();
     let local_ws: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<LocalWsCmd>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+    let local_http_tasks: Arc<Mutex<HashMap<String, CancellationToken>>> =
         Arc::new(Mutex::new(HashMap::new()));
 
     let loop_result: Result<TunnelExit, String> = async {
@@ -436,9 +465,17 @@ async fn run_tunnel(
                                 RelayFrame::HttpRequest { id, method, path, headers, body } => {
                                     let state = state.clone();
                                     let sink = sink.clone();
+                                    let tasks = local_http_tasks.clone();
+                                    let cancel = conn_cancel.child_token();
+                                    local_http_tasks.lock().await.insert(id.clone(), cancel.clone());
                                     tokio::spawn(async move {
-                                        serve_local_http(state, sink, id, method, path, headers, body).await;
+                                        serve_local_http(state, sink, id, method, path, headers, body, cancel, tasks).await;
                                     });
+                                }
+                                RelayFrame::HttpCancel { id } => {
+                                    if let Some(token) = local_http_tasks.lock().await.remove(&id) {
+                                        token.cancel();
+                                    }
                                 }
                                 RelayFrame::WsOpen { id, path, headers } => {
                                     let (tx, rx) = mpsc::unbounded_channel();
@@ -494,6 +531,7 @@ const FORWARD_RESPONSE_HEADERS: &[&str] = &[
     "x-total-count",
 ];
 
+#[allow(clippy::too_many_arguments)]
 async fn serve_local_http(
     state: Arc<AppState>,
     sink: Arc<Mutex<TunnelSink>>,
@@ -502,7 +540,31 @@ async fn serve_local_http(
     path: String,
     headers: Vec<(String, String)>,
     body_b64: String,
+    cancel: CancellationToken,
+    tasks: Arc<Mutex<HashMap<String, CancellationToken>>>,
 ) {
+    struct TaskGuard {
+        id: String,
+        tasks: Arc<Mutex<HashMap<String, CancellationToken>>>,
+    }
+    impl Drop for TaskGuard {
+        fn drop(&mut self) {
+            let id = self.id.clone();
+            let tasks = self.tasks.clone();
+            // Drop runs inside the async task; remove synchronously via try_lock
+            // when possible, otherwise leave a stale entry that is cancelled on
+            // tunnel close.
+            let mut guard = tasks.try_lock();
+            if let Ok(map) = guard.as_mut() {
+                map.remove(&id);
+            }
+            drop(guard);
+        }
+    }
+    let _guard = TaskGuard {
+        id: id.clone(),
+        tasks,
+    };
     let url = format!("{}{}", local_http_base(&state), path);
     let method = match reqwest::Method::from_bytes(method.as_bytes()) {
         Ok(m) => m,
@@ -520,7 +582,7 @@ async fn serve_local_http(
             return;
         }
     };
-    let mut builder = state.local_http.request(method, &url);
+    let mut builder = state.stream_http.request(method, &url);
     for (name, value) in headers {
         let lower = name.to_ascii_lowercase();
         if lower == "host" || lower == "content-length" || lower == "x-lantern-internal" {
@@ -532,28 +594,56 @@ async fn serve_local_http(
     if !body.is_empty() {
         builder = builder.body(body);
     }
-    let frame = match builder.send().await {
-        Ok(resp) => {
-            let status = resp.status().as_u16();
-            let mut out_headers = Vec::new();
-            for name in FORWARD_RESPONSE_HEADERS {
-                if let Some(v) = resp.headers().get(*name).and_then(|v| v.to_str().ok()) {
-                    out_headers.push((name.to_string(), v.to_string()));
-                }
-            }
-            match resp.bytes().await {
-                Ok(bytes) => AgentFrame::HttpResponse {
-                    id: id.clone(),
-                    status,
-                    headers: out_headers,
-                    body: b64_encode(&bytes),
-                },
-                Err(e) => error_response_frame(&id, 502, &format!("Could not read local response: {e}")),
-            }
+    let resp = match builder.send().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            let frame = error_response_frame(
+                &id,
+                502,
+                &format!("The agent tunnel could not reach the agent API: {e}"),
+            );
+            let _ = ws_send(&sink, &frame).await;
+            return;
         }
-        Err(e) => error_response_frame(&id, 502, &format!("The agent tunnel could not reach the agent API: {e}")),
     };
-    let _ = ws_send(&sink, &frame).await;
+    let status = resp.status().as_u16();
+    let mut out_headers = Vec::new();
+    for name in FORWARD_RESPONSE_HEADERS {
+        if let Some(v) = resp.headers().get(*name).and_then(|v| v.to_str().ok()) {
+            out_headers.push((name.to_string(), v.to_string()));
+        }
+    }
+    let start = AgentFrame::HttpResponseStart {
+        id: id.clone(),
+        status,
+        headers: out_headers,
+    };
+    if ws_send(&sink, &start).await.is_err() {
+        return;
+    }
+    let mut stream = resp.bytes_stream();
+    loop {
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            next = stream.next() => match next {
+                Some(Ok(bytes)) => {
+                    let frame = AgentFrame::HttpResponseChunk {
+                        id: id.clone(),
+                        data: b64_encode(&bytes),
+                    };
+                    if ws_send(&sink, &frame).await.is_err() {
+                        return;
+                    }
+                }
+                Some(Err(e)) => {
+                    tracing::warn!("tunnel response stream failed: {e}");
+                    break;
+                }
+                None => break,
+            },
+        }
+    }
+    let _ = ws_send(&sink, &AgentFrame::HttpResponseEnd { id }).await;
 }
 
 fn error_response_frame(id: &str, status: u16, message: &str) -> AgentFrame {
@@ -602,7 +692,8 @@ fn spawn_local_ws(
             request.headers_mut().insert("x-lantern-internal", v);
         }
         for (name, value) in &headers {
-            if name.eq_ignore_ascii_case("host") || name.eq_ignore_ascii_case("x-lantern-internal") {
+            if name.eq_ignore_ascii_case("host") || name.eq_ignore_ascii_case("x-lantern-internal")
+            {
                 continue;
             }
             if let (Ok(hn), Ok(hv)) = (
@@ -685,7 +776,14 @@ fn spawn_local_ws(
         }
         local_ws.lock().await.remove(&id);
         if !closed_sent {
-            let _ = ws_send(&relay_sink, &AgentFrame::WsClosed { id: id.clone(), reason: None }).await;
+            let _ = ws_send(
+                &relay_sink,
+                &AgentFrame::WsClosed {
+                    id: id.clone(),
+                    reason: None,
+                },
+            )
+            .await;
         }
     });
 }
@@ -698,15 +796,20 @@ pub async fn tcp_reachable(addr: SocketAddr) -> bool {
         .unwrap_or(false)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn normalizes_user_friendly_urls() {
-        assert_eq!(normalize_relay_url("https://relay.example.com/").unwrap(), "wss://relay.example.com");
-        assert_eq!(normalize_relay_url("http://192.168.1.5:9000").unwrap(), "ws://192.168.1.5:9000");
+        assert_eq!(
+            normalize_relay_url("https://relay.example.com/").unwrap(),
+            "wss://relay.example.com"
+        );
+        assert_eq!(
+            normalize_relay_url("http://192.168.1.5:9000").unwrap(),
+            "ws://192.168.1.5:9000"
+        );
         assert_eq!(
             normalize_relay_url("wss://relay.example.com/net/relay/v1/agent").unwrap(),
             "wss://relay.example.com/net"

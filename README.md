@@ -37,7 +37,8 @@ called **Lantern**.
 | Special flags | Gateway, this agent, randomized (locally administered) MAC |
 | Scan profiles | `quick`, `balanced`, `deep`, `passive`, `quiet`; duplicate any profile or build custom ones (ports, timing, concurrency, target, discovery methods, banner grab, HTTP fingerprint) |
 | One-off tuning | “Fine-tune this run” without saving a profile; save it as a custom profile from the same panel |
-| Scheduling | Repeating scans with pause/resume and last/next run status |
+| MAC reliability | Late ARP refresh plus a second ping for alive hosts without a MAC, so devices on large subnets get their MAC; stored MAC and ID survive scans that miss the MAC, old IP-only duplicates are merged into the MAC device, and the host itself takes its MAC from the network interface |
+| Scheduling | Repeating scans and speed tests, either on an interval or daily at a set `HH:MM` time (agent local time or a fixed UTC offset), with pause/resume and last/next run status |
 
 ### Monitoring and organisation
 
@@ -47,14 +48,19 @@ called **Lantern**.
   run after 5 minutes) so monitoring works out of the box; edit, pause or
   delete it in Scan center → Schedules. Deleting it keeps it deleted.
 - Device drawer: custom name, device type, icon, colour, tags, notes, trust
-  (`trusted`, unknown, `ignored`), favourite, wake-on-LAN, forget, event history
-  and open ports.
+  (`trusted`, unknown, `ignored`), favourite, wake-on-LAN, forget, event history,
+  open ports and 7-day uptime (online percentage and state-change strip).
+- Port-change alerts: when an online device opens new ports, Lantern records the
+  change and creates a `device.ports` event (also available to webhooks).
+- Data retention: optionally delete scans, events (with uptime samples) and
+  speed tests older than a set number of days (0 keeps them forever).
 - Dashboard: “network pulse” orbit map, online ratio, new-this-week count,
   needs-review count, attention list, trust overview, recent activity, speed
   trend, quick actions and inline network renaming.
 - Activity feed with kind/severity filters, unread counts and mark-read/clear.
-- Webhooks: per-event subscriptions, optional HMAC-SHA256 signing, test
-  delivery and delivery status.
+- Webhooks: per-event subscriptions, optional HMAC-SHA256 signing, payload
+  formats for Lantern JSON, Slack, Discord and ntfy, retries (3 attempts: now,
+  +2 s, +8 s), delivery history, test delivery and delivery status.
 
 ### Diagnostics, STUN/NAT and speed
 
@@ -79,7 +85,8 @@ called **Lantern**.
   enroll agents with a one-time token. Agents dial out over WebSocket
   (`wss://relay.example.com/relay/v1/agent`); the portal proxies the full UI,
   API and live WebSocket through the tunnel, so agent networks need **no
-  inbound ports or router changes**.
+  inbound ports or router changes**. Tunnel responses stream chunk by chunk,
+  and the agent request is cancelled when the browser disconnects.
 - Fleet portal: agent cards with OS, local address, public path and NAT type,
   device counts, online state, enroll modal with one-time token and ready
   command, rename, delete, and “Open dashboard” into the agent’s full UI.
@@ -103,11 +110,16 @@ called **Lantern**.
 
 ### Security and operations
 
-- Argon2 password hashing, HttpOnly session cookie, first-run setup, CLI
-  password reset, hashed API tokens (`lt_...`) and hashed relay enrollment
-  tokens (`lr_...`).
+- Argon2 password hashing, HttpOnly `SameSite=Strict` session cookie,
+  first-run setup, CLI password reset, hashed API tokens (`lt_...`) and hashed
+  relay enrollment tokens (`lr_...`).
+- Token control: API tokens can be full-access or read-only (`GET` only) and
+  can expire after 1–3650 days. Browser sessions are listed and can be revoked
+  individually. Failed sign-ins are rate-limited per username and per client IP.
 - Security headers and CSP for the UI; JSON API responses are `no-store`.
-- Full JSON export; Prometheus `/metrics` when enabled; webhook HMAC signing.
+- Full JSON backup export and import (devices, profiles, scans, events, speed
+  tests, schedules, webhooks and settings; upsert by ID, nothing deleted);
+  Prometheus `/metrics` when enabled; webhook HMAC signing.
 - Hardened systemd units, OpenRC service support, Windows service/startup
   support, capability drop-in for non-root raw sockets.
 - SQLite storage (bundled, no external database).
@@ -274,7 +286,8 @@ What `install.ps1` does:
 - Downloads `lantern-windows-x86_64.exe` from GitHub Releases and checks it
   against the release's `SHA256SUMS` file (`-Checksum <sha256>` can supply the
   hash directly), copies `-BinaryPath`, or builds from source. Windows ARM64
-  has no prebuilt asset yet, so it builds from source automatically.
+  uses `lantern-windows-aarch64.exe` when the release includes it, and builds
+  from source otherwise.
 - Installs to `%LOCALAPPDATA%\Programs\Lantern` (per-user) or
   `%ProgramFiles%\Lantern` (`-Machine`, admin), data in `%LOCALAPPDATA%\Lantern`
   or `%ProgramData%\Lantern`.
@@ -308,7 +321,16 @@ to `docker-compose.yml`, Compose passes it into the containers (for example
 public URL. Set `LANTERN_RELAY_PUBLIC_URL=https://relay.example.com` in `.env`
 before exposing the relay. This needs Docker Compose v2.24 or newer.
 
-Standalone:
+Published images are built on version tags and pushed to the GitHub Container
+Registry for `linux/amd64` and `linux/arm64`:
+
+```bash
+docker pull ghcr.io/konn-neko/the-fing-fucker-9000:latest
+docker run -d --name lantern-agent -p 127.0.0.1:9000:9000 -v lantern-data:/data \
+  ghcr.io/konn-neko/the-fing-fucker-9000:latest
+```
+
+Standalone build:
 
 ```bash
 docker build -t lantern:local .
@@ -412,9 +434,11 @@ On first visit, the UI asks you to create the admin account. From there:
 - **Network** — facts, topology, interfaces, diagnostics tools, STUN & NAT and
   port mapping.
 - **Speed test** — run a test and see history/trend.
-- **Activity** — event timeline and webhooks.
-- **Settings** — appearance, feature flags, general/export, security (password,
-  API tokens, logout), relay connection, about.
+- **Activity** — event timeline and webhooks (formats, retries, delivery
+  history).
+- **Settings** — appearance, feature flags, general (network name, default
+  profile, retention days, backup export/import), security (password, API
+  tokens with scope and expiry, active sessions), relay connection, about.
 
 ---
 
@@ -630,9 +654,11 @@ curl -b cookies.txt http://127.0.0.1:9000/api/dashboard
 curl -H "Authorization: Bearer lt_..." http://127.0.0.1:9000/api/devices
 ```
 
-Webhook deliveries include `X-Lantern-Event`, `X-Lantern-Delivery` and, when a
-signing secret is configured, `X-Lantern-Signature: sha256=<hex>` (HMAC-SHA256
-of the raw body).
+Webhook deliveries include `X-Lantern-Event` and `X-Lantern-Delivery`. JSON
+deliveries also include `X-Lantern-Signature: sha256=<hex>` (HMAC-SHA256 of the
+raw body) when a signing secret is configured. Slack, Discord and ntfy payload
+formats are available. Failed deliveries are retried twice (after 2 s and 8 s);
+see `docs/API.md` for the backup/import, uptime, retention and schedule fields.
 
 ---
 
@@ -640,28 +666,73 @@ of the raw body).
 
 ```bash
 # Rust tests (core scanner/STUN/tools/store, server API/auth/relay, Android JNI harness)
-cargo test -p lantern-core -p lantern-server -p lantern-android
+cargo test --locked -p lantern-core -p lantern-server -p lantern-android
+
+# Formatting and lints (same as CI)
+cargo fmt --all -- --check
+cargo clippy --locked -p lantern-core -p lantern-server -p lantern-android -p lantern-cli --all-targets -- -D warnings
 
 # Frontend typecheck and production build
 cd web && npm run build
 
-# Installer syntax
+# Installer and script syntax
 bash -n install.sh
+bash -n scripts/build-android.sh
+bash -n scripts/build-linux-release.sh
+bash -n scripts/smoke-ui.sh
 # install.ps1 is syntax-checked in CI and locally with PowerShell's parser
+
+# Smoke test a built binary (API routes, embedded UI, headless Chrome render)
+bash scripts/smoke-ui.sh target/debug/lantern
 ```
 
-The CI workflow (`.github/workflows/ci.yml`) builds the web UI, runs the Rust
-tests, builds Linux and Windows release binaries, syntax-checks both installers
-and builds the Android debug APK. The release workflow
-(`.github/workflows/release.yml`) publishes `lantern-linux-x86_64`,
-`lantern-windows-x86_64.exe`, `lantern-android-debug.apk` and a `SHA256SUMS`
-file (SHA-256 hashes of the three assets) on version tags so the installers’
-default download URLs work. `install.sh` and `install.ps1` download
-`SHA256SUMS` from the same release and refuse to install a binary whose hash
-does not match.
+The CI workflow (`.github/workflows/ci.yml`) builds the web UI, checks `cargo
+fmt` and `cargo clippy -D warnings`, runs the Rust tests, builds Linux and
+Windows release binaries, syntax-checks the installers and scripts, runs the
+UI/API smoke test in headless Chrome (`REQUIRE_BROWSER=1`), and builds the
+Android debug APK. The release workflow (`.github/workflows/release.yml`)
+publishes `lantern-linux-x86_64`, `lantern-linux-aarch64`,
+`lantern-linux-armv7`, `lantern-windows-x86_64.exe`,
+`lantern-windows-aarch64.exe`, a signed `lantern-android-release.apk` when the
+Android signing secrets are configured (otherwise
+`lantern-android-debug.apk`) and a `SHA256SUMS` file on version tags. It also
+pushes a Docker image for `linux/amd64` and `linux/arm64` to
+`ghcr.io/konn-neko/the-fing-fucker-9000`. `install.sh` and `install.ps1`
+download `SHA256SUMS` from the same release and refuse to install a binary
+whose hash does not match. Android signing secrets: `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 
 ### What was verified in this environment
 
+- **2026-12-30 update** (all follow-ups and the MAC fix): `cargo test --locked
+  -p lantern-core -p lantern-server -p lantern-android` passed (35 core tests
+  including MAC-merge, duplicate-cleanup, port-change, status-history and
+  delivery-log/prune tests; 19 server tests including export/import roundtrip,
+  read-only token enforcement, schedule target clearing with JSON `null` and
+  `""`, webhook secret clearing and an end-to-end relay streaming and
+  cancellation test; Android JNI harness); `cargo fmt --all --
+  --check` and `cargo clippy --locked -p lantern-core -p lantern-server -p
+  lantern-android -p lantern-cli --all-targets -- -D warnings` passed; the web
+  UI built with `bun run build` (same `tsc --noEmit && vite build` script);
+  `scripts/smoke-ui.sh <release binary> --no-browser` passed (health, bootstrap,
+  settings, devices, schedules, webhooks, events, UI HTML and JS asset). No
+  Chrome/Chromium was installed on the host, so the headless render check ran
+  only in CI configuration, not locally. A code review pass also fixed:
+  clearing a schedule target and a saved webhook secret, retry behavior for
+  test webhooks, webhook delivery pruning, relay cancel/cleanup on client
+  disconnect, UTC offset range checks, QEMU setup for the arm64 Docker image,
+  and remaining `docs/API.md` drift.
+- **MAC fix deployed to the live local agent** (`/home/koneko/.local/bin/lantern`,
+  `lantern-agent.service`, port 9000). Root cause: on the `/20` scan the ping
+  sweep overflows the kernel neighbour table, so the first ARP read missed
+  MACs of hosts found earlier. After adding the late ARP refresh and ping
+  retry, a balanced automatic scan of `10.0.0.0/20` (4094 hosts) finished in
+  about 85 seconds. Live database before: 94 device rows (50 with MAC, 44
+  IP-only rows, 32 online without MAC, 44 `ip:...` IDs, 43 duplicate IP rows).
+  After the fix and scans: 51 devices, all 51 with MAC, 0 online without MAC,
+  0 `ip:...` IDs, 0 duplicate IPs; the agent's own device received its
+  interface MAC (`bc:24:11:33:08:91`). The temporary verification API token
+  was deleted afterwards.
 - Full Rust workspace build and tests on Linux (`x86_64`), CLI binary with the
   embedded web UI.
 - Linux release binary glibc baseline: `scripts/build-linux-release.sh` ran
@@ -832,11 +903,19 @@ does not match.
   were not executed. `install.ps1` parses cleanly with the PowerShell 7.4
   parser, and the CI matrix builds/tests the Windows binary; treat first
   Windows use as a test and report issues.
+- **New release pipeline jobs and browser smoke check**: CI's fmt, clippy,
+  tests, web build and installer checks ran locally, but the new `ui-smoke`
+  browser render step, the ARM cross-build jobs, the signed Android release
+  APK path and the GHCR Docker publish have not run in GitHub Actions yet (no
+  Chrome, Docker, ARM hardware or signing key on this host).
 - **macOS and iOS**: not supported yet (planned later), as requested.
-- The release workflow publishes x86_64 Linux (built against the glibc 2.28
-  baseline) and Windows binaries only. On Linux `aarch64`/`armv7` and Windows
-  ARM64, `install.sh`/`install.ps1` build from source automatically (they
-  install Rust and Node.js when needed).
+- The release workflow is set up to publish Linux `x86_64`, `aarch64` and
+  `armv7` binaries (glibc 2.28 baseline), Windows `x86_64` and `aarch64`
+  binaries, a signed Android release APK when signing secrets exist, and a
+  multi-architecture Docker image on GHCR. Those new release jobs, ARM binaries,
+  the signed APK and the GHCR image are not run here (no Docker, no ARM
+  hardware, no signing key); check them on the next tag. `install.sh` and
+  `install.ps1` fall back to a source build when a prebuilt asset is missing.
 
 ---
 

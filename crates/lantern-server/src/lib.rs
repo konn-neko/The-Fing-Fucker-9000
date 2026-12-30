@@ -25,10 +25,16 @@ pub async fn bind_listener(addr: SocketAddr) -> Result<TcpListener, String> {
 }
 
 /// Run the HTTP/WebSocket server on an already-bound listener.
-pub async fn serve_listener(state: Arc<state::AppState>, listener: TcpListener) -> Result<(), String> {
-    axum::serve(listener, build_router(state))
-        .await
-        .map_err(|e| format!("server error: {e}"))
+pub async fn serve_listener(
+    state: Arc<state::AppState>,
+    listener: TcpListener,
+) -> Result<(), String> {
+    axum::serve(
+        listener,
+        build_router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .map_err(|e| format!("server error: {e}"))
 }
 
 /// Persist relay enrollment settings (used by `lantern enroll`).
@@ -41,18 +47,23 @@ pub fn save_enrollment(
     let base = relay_client::normalize_relay_url(relay_url)?;
     let token = token.trim();
     if !relay_client::is_plausible_relay_token(token) {
-        return Err("enrollment token must start with 'lr_' and be copied from the relay portal".into());
+        return Err(
+            "enrollment token must start with 'lr_' and be copied from the relay portal".into(),
+        );
     }
     let name = name.trim();
     if name.chars().count() > 64 || name.chars().any(|c| c.is_control()) {
-        return Err("agent name must be at most 64 characters and contain no control characters".into());
+        return Err(
+            "agent name must be at most 64 characters and contain no control characters".into(),
+        );
     }
     let agent_name = if name.is_empty() {
         lantern_core::hostname_string()
     } else {
         name.to_string()
     };
-    std::fs::create_dir_all(data_dir).map_err(|e| format!("could not create data directory: {e}"))?;
+    std::fs::create_dir_all(data_dir)
+        .map_err(|e| format!("could not create data directory: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

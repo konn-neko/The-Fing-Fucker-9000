@@ -13,7 +13,11 @@ fn database() -> &'static HashMap<String, String> {
         let mut map = HashMap::with_capacity(45_000);
         let decoder = GzDecoder::new(OUI_GZ);
         let mut text = String::new();
-        if decoder.take(16 * 1024 * 1024).read_to_string(&mut text).is_err() {
+        if decoder
+            .take(16 * 1024 * 1024)
+            .read_to_string(&mut text)
+            .is_err()
+        {
             return map;
         }
         for line in text.lines() {

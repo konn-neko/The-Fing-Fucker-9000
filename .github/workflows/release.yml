@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   release-binaries:
-    name: Release binary (${{ matrix.os }})
+    name: Release binary (${{ matrix.asset }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -23,11 +23,33 @@ jobs:
         include:
           - os: ubuntu-latest
             asset: lantern-linux-x86_64
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
             binary: target/x86_64-unknown-linux-gnu/release/lantern
+            zigbuild: true
+          - os: ubuntu-latest
+            asset: lantern-linux-aarch64
+            arch: aarch64
+            target: aarch64-unknown-linux-gnu
+            binary: target/aarch64-unknown-linux-gnu/release/lantern
+            zigbuild: true
+          - os: ubuntu-latest
+            asset: lantern-linux-armv7
+            arch: armv7
+            target: armv7-unknown-linux-gnueabihf
+            binary: target/armv7-unknown-linux-gnueabihf/release/lantern
             zigbuild: true
           - os: windows-latest
             asset: lantern-windows-x86_64.exe
-            binary: target/release/lantern.exe
+            arch: ""
+            target: x86_64-pc-windows-msvc
+            binary: target/x86_64-pc-windows-msvc/release/lantern.exe
+            zigbuild: false
+          - os: windows-latest
+            asset: lantern-windows-aarch64.exe
+            arch: ""
+            target: aarch64-pc-windows-msvc
+            binary: target/aarch64-pc-windows-msvc/release/lantern.exe
             zigbuild: false
     steps:
       - uses: actions/checkout@v4
@@ -47,16 +69,20 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Build release binary (Linux, glibc 2.28 baseline)
         if: matrix.zigbuild
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
         run: bash scripts/build-linux-release.sh
 
       - name: Build release binary
         if: ${{ !matrix.zigbuild }}
-        run: cargo build --release --locked -p lantern-cli
+        run: cargo build --release --locked -p lantern-cli --target ${{ matrix.target }}
 
       - name: Stage binary
         shell: bash
@@ -73,7 +99,7 @@ jobs:
           if-no-files-found: error
 
   release-android:
-    name: Release Android APK (debug)
+    name: Release Android APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,12 +139,51 @@ jobs:
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
-      - name: Build APK
+      - name: Enable release signing when secrets are set
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Android signing secrets are not set; building a debug APK instead."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          {
+            echo "storeFile=$RUNNER_TEMP/release.keystore"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=$ANDROID_KEY_PASSWORD"
+          } > android/keystore.properties
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build signed release APK
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          BUILD_TYPE: release
+          SKIP_WEB: "1"
+        run: scripts/build-android.sh
+
+      - name: Build debug APK (no signing secrets)
+        if: steps.signing.outputs.enabled != 'true'
         env:
           SKIP_WEB: "1"
         run: scripts/build-android.sh
 
-      - name: Upload build artifact
+      - name: Upload signed release APK
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lantern-android-release.apk
+          path: dist/lantern-android-release.apk
+          if-no-files-found: error
+
+      - name: Upload debug APK
+        if: steps.signing.outputs.enabled != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: lantern-android-debug.apk
@@ -140,7 +205,8 @@ jobs:
         run: |
           cd dist
           ls -lh
-          sha256sum lantern-linux-x86_64 lantern-windows-x86_64.exe lantern-android-debug.apk > SHA256SUMS
+          rm -f SHA256SUMS
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
 
@@ -148,10 +214,43 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          files: |
-            dist/lantern-linux-x86_64
-            dist/lantern-windows-x86_64.exe
-            dist/lantern-android-debug.apk
-            dist/SHA256SUMS
-          fail_on_unmatched_files: true
+          files: dist/*
+          fail_on_unmatched_files: false
           generate_release_notes: true
+
+  publish-docker:
+    name: Publish Docker image (GHCR)
+    needs: [release-binaries, release-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set image name
+        id: image
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up QEMU (arm64 emulation)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ github.event.inputs.tag || github.ref_name }}
+            ${{ steps.image.outputs.name }}:latest

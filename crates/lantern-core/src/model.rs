@@ -528,7 +528,7 @@ pub struct ScanRecord {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EventRecord {
     pub id: String,
-    /// device.new | device.back_online | device.offline | device.updated | scan.completed | scan.failed | system | webhook.test | security | speedtest
+    /// device.new | device.back_online | device.offline | device.updated | device.ports | scan.completed | scan.failed | system | webhook.test | security | speedtest
     pub kind: String,
     /// info | success | warning | critical
     pub severity: String,
@@ -543,21 +543,86 @@ pub struct EventRecord {
     pub data: Option<serde_json::Value>,
 }
 
+fn default_schedule_kind() -> String {
+    "scan".to_string()
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Schedule {
     pub id: String,
     pub name: String,
+    /// `scan` or `speedtest`.
+    #[serde(default = "default_schedule_kind")]
+    pub kind: String,
+    /// Scan profile. Ignored for speed test schedules.
+    #[serde(default)]
     pub profile_id: String,
     #[serde(default)]
     pub target: Option<String>,
-    /// Interval in minutes (minimum 1).
+    /// Interval in minutes (minimum 1). Used when `daily_time` is not set.
     pub interval_minutes: u64,
+    /// Daily local time as `HH:MM`. When set, runs once a day instead of every interval.
+    #[serde(default)]
+    pub daily_time: Option<String>,
+    /// Fixed UTC offset for `daily_time`; None means the agent's local time.
+    #[serde(default)]
+    pub utc_offset_minutes: Option<i32>,
     pub enabled: bool,
     pub created_at: i64,
     #[serde(default)]
     pub last_run_at: Option<i64>,
     #[serde(default)]
     pub next_run_at: Option<i64>,
+}
+
+/// Parse `HH:MM` (24-hour clock) into (hour, minute).
+pub fn parse_daily_time(value: &str) -> Option<(u32, u32)> {
+    let (h, m) = value.trim().split_once(':')?;
+    if h.len() > 2 || m.len() != 2 {
+        return None;
+    }
+    let hour: u32 = h.parse().ok()?;
+    let minute: u32 = m.parse().ok()?;
+    if hour > 23 || minute > 59 {
+        return None;
+    }
+    Some((hour, minute))
+}
+
+/// Next UTC timestamp (ms) for a daily `HH:MM` time in the given fixed UTC
+/// offset, or the agent's local time when the offset is None.
+pub fn next_daily_run_ms(
+    daily_time: &str,
+    utc_offset_minutes: Option<i32>,
+    now_ms: i64,
+) -> Option<i64> {
+    use chrono::{Duration as ChronoDuration, FixedOffset, Local, NaiveTime, TimeZone};
+    let (hour, minute) = parse_daily_time(daily_time)?;
+    let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
+    if let Some(offset) = utc_offset_minutes {
+        if !(-14 * 60..=14 * 60).contains(&offset) {
+            return None;
+        }
+        let tz = FixedOffset::east_opt(offset * 60)?;
+        let now_local = tz.timestamp_millis_opt(now_ms).single()?.naive_local();
+        let mut target = now_local.date().and_time(time);
+        if target <= now_local {
+            target += ChronoDuration::days(1);
+        }
+        tz.from_local_datetime(&target)
+            .earliest()
+            .map(|dt| dt.timestamp_millis())
+    } else {
+        let now_local = Local.timestamp_millis_opt(now_ms).single()?.naive_local();
+        let mut target = now_local.date().and_time(time);
+        if target <= now_local {
+            target += ChronoDuration::days(1);
+        }
+        Local
+            .from_local_datetime(&target)
+            .earliest()
+            .map(|dt| dt.timestamp_millis())
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -567,6 +632,9 @@ pub struct Webhook {
     pub url: String,
     #[serde(default)]
     pub secret: Option<String>,
+    /// Payload format: `json`, `slack`, `discord` or `ntfy`.
+    #[serde(default = "default_webhook_format")]
+    pub format: String,
     /// Event kinds to deliver. Empty = all event kinds.
     #[serde(default)]
     pub events: Vec<String>,
@@ -576,6 +644,23 @@ pub struct Webhook {
     pub last_status: Option<String>,
     #[serde(default)]
     pub last_triggered_at: Option<i64>,
+}
+
+fn default_webhook_format() -> String {
+    "json".to_string()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebhookDelivery {
+    pub id: String,
+    pub webhook_id: String,
+    pub event_kind: String,
+    pub event_id: String,
+    pub ok: bool,
+    pub status: String,
+    pub attempts: u32,
+    pub duration_ms: u64,
+    pub created_at: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -842,6 +927,12 @@ pub struct RelayStatus {
 pub struct GeneralSettings {
     pub network_name: String,
     pub default_profile: String,
+    /// Delete scan history older than this many days. 0 keeps everything.
+    pub scan_retention_days: u32,
+    /// Delete events and device uptime history older than this many days. 0 keeps everything.
+    pub event_retention_days: u32,
+    /// Delete speed tests older than this many days. 0 keeps everything.
+    pub speedtest_retention_days: u32,
 }
 
 impl Default for GeneralSettings {
@@ -849,6 +940,9 @@ impl Default for GeneralSettings {
         Self {
             network_name: "My Network".to_string(),
             default_profile: "balanced".to_string(),
+            scan_retention_days: 0,
+            event_retention_days: 0,
+            speedtest_retention_days: 0,
         }
     }
 }
@@ -928,9 +1022,26 @@ pub struct ApiTokenInfo {
     pub id: String,
     pub name: String,
     pub prefix: String,
+    /// `full` (read and write) or `read` (GET only).
+    #[serde(default = "default_token_scope")]
+    pub scope: String,
+    #[serde(default)]
+    pub expires_at: Option<i64>,
     pub created_at: i64,
     #[serde(default)]
     pub last_used_at: Option<i64>,
+}
+
+fn default_token_scope() -> String {
+    "full".to_string()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiSessionInfo {
+    pub id: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub current: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

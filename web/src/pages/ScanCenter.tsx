@@ -5,6 +5,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Gauge,
   Layers,
   Moon,
   Pencil,
@@ -323,6 +324,25 @@ function ProfileEditorModal({
   );
 }
 
+const UTC_OFFSETS = [
+  -720, -660, -600, -540, -480, -420, -360, -300, -240, -210, -180, -120, -60, 0, 60, 120, 180, 210, 240, 270,
+  300, 330, 345, 360, 390, 420, 480, 525, 540, 570, 600, 630, 660, 720, 765, 780, 840,
+];
+
+function utcOffsetLabel(minutes: number): string {
+  const sign = minutes < 0 ? '-' : '+';
+  const abs = Math.abs(minutes);
+  return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
+function scheduleSummary(s: Schedule, profiles: ScanProfile[]): string {
+  const task = s.kind === 'speedtest' ? 'Speed test' : profiles.find((p) => p.id === s.profile_id)?.name || s.profile_id || 'Scan';
+  const timing = s.daily_time
+    ? `Daily at ${s.daily_time}${s.utc_offset_minutes != null ? ` (${utcOffsetLabel(s.utc_offset_minutes)})` : ' (agent local time)'}`
+    : formatInterval(s.interval_minutes);
+  return `${task} · ${timing}`;
+}
+
 function ScheduleModal({
   initial,
   profiles,
@@ -349,40 +369,60 @@ function ScheduleModal({
         ? initial.interval_minutes / 60
         : initial.interval_minutes
     : 6;
+  const initialOffset = initial?.utc_offset_minutes;
   const [name, setName] = useState(initial?.name || '');
+  const [kind, setKind] = useState<'scan' | 'speedtest'>(initial?.kind === 'speedtest' ? 'speedtest' : 'scan');
   const [profileId, setProfileId] = useState(initial?.profile_id || profiles.find((p) => p.id === 'balanced')?.id || profiles[0]?.id || '');
   const [target, setTarget] = useState(initial?.target || '');
+  const [timing, setTiming] = useState<'interval' | 'daily'>(initial?.daily_time ? 'daily' : 'interval');
   const [amount, setAmount] = useState<string>(String(initialValue));
   const [unit, setUnit] = useState<'minutes' | 'hours' | 'days'>(initialUnit);
+  const [dailyTime, setDailyTime] = useState(initial?.daily_time || '03:00');
+  const [timezone, setTimezone] = useState(initialOffset != null ? String(initialOffset) : 'local');
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const offsetOptions = useMemo(() => {
+    const list = [...UTC_OFFSETS];
+    if (initialOffset != null && !list.includes(initialOffset)) list.push(initialOffset);
+    return list.sort((a, b) => a - b);
+  }, [initialOffset]);
 
   const save = async () => {
     setError(null);
-    const n = Number(amount);
-    if (!isFinite(n) || n <= 0) {
-      setError('Enter an interval larger than zero.');
+    let minutes: number | undefined;
+    if (timing === 'interval') {
+      const n = Number(amount);
+      if (!isFinite(n) || n <= 0) {
+        setError('Enter an interval larger than zero.');
+        return;
+      }
+      minutes = Math.round(n * (unit === 'minutes' ? 1 : unit === 'hours' ? 60 : 1440));
+      if (minutes < 1 || minutes > 43200) {
+        setError('Interval must be between 1 minute and 30 days.');
+        return;
+      }
+    } else if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dailyTime)) {
+      setError('Choose a valid daily time (HH:MM).');
       return;
     }
-    const minutes = Math.round(n * (unit === 'minutes' ? 1 : unit === 'hours' ? 60 : 1440));
-    if (minutes < 1 || minutes > 43200) {
-      setError('Interval must be between 1 minute and 30 days.');
-      return;
-    }
-    if (!profileId) {
+    if (kind === 'scan' && !profileId) {
       setError('Choose a scan profile.');
       return;
     }
     setBusy(true);
     try {
-      const body = {
+      const body: Record<string, unknown> = {
         name: name.trim(),
-        profile_id: profileId,
-        target: target.trim() || null,
-        interval_minutes: minutes,
+        kind,
+        profile_id: kind === 'scan' ? profileId : null,
+        target: kind === 'scan' ? target.trim() : '',
+        daily_time: timing === 'daily' ? dailyTime : '',
         enabled,
       };
+      if (timing === 'interval' && minutes != null) body.interval_minutes = minutes;
+      if (timing === 'daily' && timezone !== 'local') body.utc_offset_minutes = Number(timezone);
+      else body.clear_utc_offset = true;
       if (initial) {
         await api(`/schedules/${encodeURIComponent(initial.id)}`, { method: 'PATCH', json: body });
       } else {
@@ -403,8 +443,8 @@ function ScheduleModal({
       open
       onClose={onClose}
       size="md"
-      title={initial ? 'Edit schedule' : 'New scheduled scan'}
-      subtitle="Run a scan automatically, on a repeating interval."
+      title={initial ? 'Edit scheduled task' : 'New scheduled task'}
+      subtitle="Run a scan or a speed test automatically, on an interval or at a set time each day."
       footer={
         <>
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
@@ -416,39 +456,71 @@ function ScheduleModal({
     >
       <div className="form-grid">
         {error && <div className="form-error span-2">{error}</div>}
-        <Field label="Schedule name" className="span-2" htmlFor="sc-name" hint="Optional — defaults to the profile name.">
+        <Field label="Schedule name" className="span-2" htmlFor="sc-name" hint="Optional — a default name is used when empty.">
           <input id="sc-name" className="input" value={name} maxLength={64} placeholder="e.g. Morning check" onChange={(e) => setName(e.target.value)} autoFocus />
         </Field>
-        <Field label="Scan profile" className="span-2" htmlFor="sc-profile">
-          <select id="sc-profile" className="select" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
-            {profiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} {p.builtin ? '' : '(custom)'}
-              </option>
-            ))}
+        <Field label="Task" className="span-2" htmlFor="sc-kind" hint="Speed test schedules run Lantern's built-in speed test at the scheduled time.">
+          <select id="sc-kind" className="select" value={kind} onChange={(e) => setKind(e.target.value as 'scan' | 'speedtest')}>
+            <option value="scan">Network scan</option>
+            <option value="speedtest">Speed test</option>
           </select>
         </Field>
-        <Field label="Target (optional)" className="span-2" htmlFor="sc-target" hint="Leave empty for the local network, or enter a CIDR range like 192.168.1.0/24.">
-          <input id="sc-target" className="input mono" value={target} placeholder="Auto — local network" onChange={(e) => setTarget(e.target.value)} spellCheck={false} />
+        {kind === 'scan' && (
+          <>
+            <Field label="Scan profile" className="span-2" htmlFor="sc-profile">
+              <select id="sc-profile" className="select" value={profileId} onChange={(e) => setProfileId(e.target.value)}>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} {p.builtin ? '' : '(custom)'}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Target (optional)" className="span-2" htmlFor="sc-target" hint="Leave empty for the local network, or enter a CIDR range like 192.168.1.0/24.">
+              <input id="sc-target" className="input mono" value={target} placeholder="Auto — local network" onChange={(e) => setTarget(e.target.value)} spellCheck={false} />
+            </Field>
+          </>
+        )}
+        <Field label="Timing" htmlFor="sc-timing">
+          <select id="sc-timing" className="select" value={timing} onChange={(e) => setTiming(e.target.value as 'interval' | 'daily')}>
+            <option value="interval">Repeats every…</option>
+            <option value="daily">At a set time each day</option>
+          </select>
         </Field>
-        <Field label="Repeat every" htmlFor="sc-amount">
-          <div className="inline-pair">
-            <input
-              id="sc-amount"
-              type="number"
-              className="input"
-              min={1}
-              step={1}
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-            <select className="select" value={unit} onChange={(e) => setUnit(e.target.value as typeof unit)} aria-label="Interval unit">
-              <option value="minutes">minutes</option>
-              <option value="hours">hours</option>
-              <option value="days">days</option>
+        {timing === 'interval' ? (
+          <Field label="Repeat every" htmlFor="sc-amount">
+            <div className="inline-pair">
+              <input
+                id="sc-amount"
+                type="number"
+                className="input"
+                min={1}
+                step={1}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+              />
+              <select className="select" value={unit} onChange={(e) => setUnit(e.target.value as typeof unit)} aria-label="Interval unit">
+                <option value="minutes">minutes</option>
+                <option value="hours">hours</option>
+                <option value="days">days</option>
+              </select>
+            </div>
+          </Field>
+        ) : (
+          <Field label="Time of day" htmlFor="sc-daily-time">
+            <input id="sc-daily-time" type="time" className="input" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} />
+          </Field>
+        )}
+        {timing === 'daily' && (
+          <Field label="Time zone" className="span-2" htmlFor="sc-tz" hint="Pick the agent's local time zone, or a fixed UTC offset for daylight-saving changes.">
+            <select id="sc-tz" className="select" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+              <option value="local">Agent local time</option>
+              {offsetOptions.map((o) => (
+                <option key={o} value={String(o)}>{utcOffsetLabel(o)}</option>
+              ))}
             </select>
-          </div>
-        </Field>
+          </Field>
+        )}
         <Field label="Status">
           <div className="toggle-inline">
             <Toggle checked={enabled} onChange={setEnabled} label="Schedule enabled" />
@@ -1177,7 +1249,7 @@ export function ScanCenterPage() {
                 title="No schedules yet"
                 text="Automatically scan your network every few hours to spot new devices and catch outages early."
                 action={
-                  <button type="button" className="btn btn-primary" onClick={() => setScheduleModal({ initial: null })} disabled={!profiles.length}>
+                  <button type="button" className="btn btn-primary" onClick={() => setScheduleModal({ initial: null })}>
                     <Plus size={16} /> Create a schedule
                   </button>
                 }
@@ -1186,23 +1258,21 @@ export function ScanCenterPage() {
           ) : (
             <div className="schedule-grid">
               {schedules.map((s) => {
-                const profile = profiles.find((p) => p.id === s.profile_id);
+                const isSpeed = s.kind === 'speedtest';
                 return (
                   <article key={s.id} className={cx('card schedule-card', !s.enabled && 'is-paused')}>
                     <div className="schedule-head">
-                      <span className="schedule-icon"><Clock size={19} /></span>
+                      <span className="schedule-icon">{isSpeed ? <Gauge size={19} /> : <Clock size={19} />}</span>
                       <div className="schedule-title">
                         <h3>{s.name}</h3>
-                        <p>
-                          {profile?.name || s.profile_id} · {formatInterval(s.interval_minutes)}
-                        </p>
+                        <p>{scheduleSummary(s, profiles)}</p>
                       </div>
                       <Toggle checked={s.enabled} onChange={(v) => void toggleSchedule(s, v)} label={`Enable schedule ${s.name}`} />
                     </div>
                     <dl className="schedule-facts">
                       <div>
-                        <dt>Target</dt>
-                        <dd className="mono">{s.target || 'Auto (local network)'}</dd>
+                        <dt>{isSpeed ? 'Task' : 'Target'}</dt>
+                        <dd className={isSpeed ? undefined : 'mono'}>{isSpeed ? 'Speed test' : s.target || 'Auto (local network)'}</dd>
                       </div>
                       <div>
                         <dt>Next run</dt>

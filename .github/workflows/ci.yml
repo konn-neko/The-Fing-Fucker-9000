@@ -48,6 +48,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Check formatting
+        if: matrix.zigbuild
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        if: matrix.zigbuild
+        run: cargo clippy --locked -p lantern-core -p lantern-server -p lantern-android -p lantern-cli --all-targets -- -D warnings
+
       - name: Run Rust tests
         run: cargo test --locked -p lantern-core -p lantern-server -p lantern-android
 
@@ -73,6 +81,38 @@ jobs:
           path: dist/${{ matrix.asset }}
           if-no-files-found: error
 
+  ui-smoke:
+    name: UI smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Build web UI
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build agent binary
+        run: cargo build --locked -p lantern-cli
+
+      - name: Smoke-test API and rendered UI
+        env:
+          REQUIRE_BROWSER: "1"
+        run: bash scripts/smoke-ui.sh target/debug/lantern
+
   installer-checks:
     name: Installer checks
     runs-on: ubuntu-latest
@@ -83,6 +123,7 @@ jobs:
           bash -n install.sh
           bash -n scripts/build-android.sh
           bash -n scripts/build-linux-release.sh
+          bash -n scripts/smoke-ui.sh
       - name: Check PowerShell syntax
         shell: pwsh
         run: |

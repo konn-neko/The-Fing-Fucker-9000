@@ -5,24 +5,25 @@ use std::collections::BTreeSet;
 
 pub const TOP_PORTS: &[u16] = &[
     80, 443, 22, 445, 139, 3389, 8080, 53, 5357, 62078, 9100, 554, 8008, 8009, 21, 23, 25, 110,
-    143, 993, 995, 3306, 5432, 6379, 27017, 5900, 8000, 8443, 8888, 3000, 5000, 631, 515, 548,
-    135, 111, 389, 636, 873, 2049, 1433, 1521, 1883, 2375, 2376, 3478, 5060, 5222, 5353, 5432,
-    5555, 5672, 5985, 5986, 6443, 7000, 7547, 8001, 8081, 8123, 8554, 8883, 9000, 9090, 9200,
-    10000, 11211, 15672, 25565, 32400, 49152, 49153, 49154, 49155, 49156, 49157, 51820, 12345,
-    161, 162, 427, 497, 500, 623, 989, 990, 992, 1194, 1701, 1723, 1900, 2000, 2001, 2443, 3001,
-    3128, 3260, 3268, 3269, 3372, 4000, 4040, 4443, 4444, 4500, 4567, 5001, 5061, 5080, 5228,
-    5269, 5280, 5347, 5405, 5500, 5601, 5671, 5683, 6000, 6080, 6444, 6463, 6667, 6697, 7070,
-    7443, 7474, 7680, 7777, 8006, 8032, 8042, 8060, 8086, 8088, 8090, 8161, 8181, 8200, 8222,
-    8300, 8388, 8444, 8500, 8880, 8899, 8920, 8983, 9001, 9042, 9060, 9080, 9187, 9300, 9418,
-    9443, 9600, 9800, 9999, 10250, 10255, 10257, 10259, 11212, 12000, 12345, 137, 138, 179, 220,
-    264, 289, 591, 593, 832, 981, 1010, 1099, 1311, 2082, 2083, 2086, 2087, 2095, 2096, 2181,
-    2222, 2377, 2480, 2628, 2947, 30000, 32768, 32769, 32770, 32771, 32772, 32773, 32774, 32775,
-    32776, 32777, 32778, 32779, 32780, 32781, 32782, 32783, 32784, 32785, 40000, 44443, 47001,
-    50000, 50051, 51413, 60000,
+    143, 993, 995, 3306, 5432, 6379, 27017, 5900, 8000, 8443, 8888, 3000, 5000, 631, 515, 548, 135,
+    111, 389, 636, 873, 2049, 1433, 1521, 1883, 2375, 2376, 3478, 5060, 5222, 5353, 5432, 5555,
+    5672, 5985, 5986, 6443, 7000, 7547, 8001, 8081, 8123, 8554, 8883, 9000, 9090, 9200, 10000,
+    11211, 15672, 25565, 32400, 49152, 49153, 49154, 49155, 49156, 49157, 51820, 12345, 161, 162,
+    427, 497, 500, 623, 989, 990, 992, 1194, 1701, 1723, 1900, 2000, 2001, 2443, 3001, 3128, 3260,
+    3268, 3269, 3372, 4000, 4040, 4443, 4444, 4500, 4567, 5001, 5061, 5080, 5228, 5269, 5280, 5347,
+    5405, 5500, 5601, 5671, 5683, 6000, 6080, 6444, 6463, 6667, 6697, 7070, 7443, 7474, 7680, 7777,
+    8006, 8032, 8042, 8060, 8086, 8088, 8090, 8161, 8181, 8200, 8222, 8300, 8388, 8444, 8500, 8880,
+    8899, 8920, 8983, 9001, 9042, 9060, 9080, 9187, 9300, 9418, 9443, 9600, 9800, 9999, 10250,
+    10255, 10257, 10259, 11212, 12000, 12345, 137, 138, 179, 220, 264, 289, 591, 593, 832, 981,
+    1010, 1099, 1311, 2082, 2083, 2086, 2087, 2095, 2096, 2181, 2222, 2377, 2480, 2628, 2947,
+    30000, 32768, 32769, 32770, 32771, 32772, 32773, 32774, 32775, 32776, 32777, 32778, 32779,
+    32780, 32781, 32782, 32783, 32784, 32785, 40000, 44443, 47001, 50000, 50051, 51413, 60000,
 ];
 
 /// Ports used only to decide whether an unpingable host is alive.
-pub const LIVENESS_PORTS: &[u16] = &[80, 443, 22, 445, 139, 3389, 8080, 53, 5357, 62078, 9100, 554];
+pub const LIVENESS_PORTS: &[u16] = &[
+    80, 443, 22, 445, 139, 3389, 8080, 53, 5357, 62078, 9100, 554,
+];
 
 pub fn service_for_port(port: u16) -> &'static str {
     match port {
@@ -135,8 +136,29 @@ pub fn service_for_port(port: u16) -> &'static str {
 pub fn is_http_port(port: u16) -> bool {
     matches!(
         port,
-        80 | 81 | 443 | 8000 | 8001 | 8006 | 8008 | 8080 | 8081 | 8088 | 8123 | 8443 | 8888
-            | 9000 | 9090 | 3000 | 5000 | 5001 | 5601 | 7000 | 7547 | 8200 | 9080 | 10000
+        80 | 81
+            | 443
+            | 8000
+            | 8001
+            | 8006
+            | 8008
+            | 8080
+            | 8081
+            | 8088
+            | 8123
+            | 8443
+            | 8888
+            | 9000
+            | 9090
+            | 3000
+            | 5000
+            | 5001
+            | 5601
+            | 7000
+            | 7547
+            | 8200
+            | 9080
+            | 10000
     )
 }
 
@@ -159,7 +181,12 @@ pub fn parse_port_spec(spec: &str) -> Result<Vec<u16>, String> {
             return Err(format!("top ports count must be 1..={}", TOP_PORTS.len()));
         }
         let mut seen = BTreeSet::new();
-        let ports: Vec<u16> = TOP_PORTS.iter().copied().take(n).filter(|p| seen.insert(*p)).collect();
+        let ports: Vec<u16> = TOP_PORTS
+            .iter()
+            .copied()
+            .take(n)
+            .filter(|p| seen.insert(*p))
+            .collect();
         return Ok(ports);
     }
     let mut ports: BTreeSet<u16> = BTreeSet::new();
@@ -169,8 +196,14 @@ pub fn parse_port_spec(spec: &str) -> Result<Vec<u16>, String> {
             continue;
         }
         if let Some((a, b)) = raw.split_once('-') {
-            let a: u16 = a.trim().parse().map_err(|_| format!("invalid port range '{raw}'"))?;
-            let b: u16 = b.trim().parse().map_err(|_| format!("invalid port range '{raw}'"))?;
+            let a: u16 = a
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid port range '{raw}'"))?;
+            let b: u16 = b
+                .trim()
+                .parse()
+                .map_err(|_| format!("invalid port range '{raw}'"))?;
             if a == 0 || b == 0 || a > b {
                 return Err(format!("invalid port range '{raw}'"));
             }
@@ -195,7 +228,10 @@ pub fn parse_port_spec(spec: &str) -> Result<Vec<u16>, String> {
 }
 
 /// Resolve which ports a profile scans, applying feature flags.
-pub fn profile_ports(profile: &ScanProfile, port_scanning_enabled: bool) -> Result<Vec<u16>, String> {
+pub fn profile_ports(
+    profile: &ScanProfile,
+    port_scanning_enabled: bool,
+) -> Result<Vec<u16>, String> {
     if !port_scanning_enabled {
         return Ok(Vec::new());
     }
@@ -303,25 +339,71 @@ pub fn classify_device(input: &ClassifyInput<'_>) -> (String, Option<String>) {
     let has_port = |p: u16| ports.contains(&p);
     let text = format!("{vendor} | {hostname} | {model} | {title} | {service_names} | {txt_text}");
 
-    let mdns_hints = input
-        .services
-        .iter()
-        .any(|s| s.kind == "apple" || s.name.to_ascii_lowercase().contains("apple") || s.name.to_ascii_lowercase().contains("airplay"));
+    let mdns_hints = input.services.iter().any(|s| {
+        s.kind == "apple"
+            || s.name.to_ascii_lowercase().contains("apple")
+            || s.name.to_ascii_lowercase().contains("airplay")
+    });
 
     // ---- OS guess first (used by some type rules) ----
     let mut os: Option<String> = None;
-    if contains_any(&text, &["iphone", "ipad", "ipod", "ios ", "apple mobile", "apple-mobdev", "iphone-sync"]) || has_port(62078) {
+    if contains_any(
+        &text,
+        &[
+            "iphone",
+            "ipad",
+            "ipod",
+            "ios ",
+            "apple mobile",
+            "apple-mobdev",
+            "iphone-sync",
+        ],
+    ) || has_port(62078)
+    {
         os = Some("iOS / iPadOS".into());
-    } else if contains_any(&text, &["macbook", "imac", "mac mini", "mac studio", "mac pro", "macos", "os x", "darwin"]) {
+    } else if contains_any(
+        &text,
+        &[
+            "macbook",
+            "imac",
+            "mac mini",
+            "mac studio",
+            "mac pro",
+            "macos",
+            "os x",
+            "darwin",
+        ],
+    ) {
         os = Some("macOS".into());
     } else if contains_any(&text, &["apple tv", "appletv", "tvos"]) && mdns_hints {
         os = Some("tvOS".into());
     } else if contains_any(
         &text,
         &[
-            "android", "galaxy", "pixel", "sm-g", "sm-a", "sm-s", "oneplus", "redmi", "xiaomi",
-            "poco", "huawei", "honor", "oppo", "vivo", "realme", "chromecast", "google tv",
-            "fire tv", "firetv", "androidtv", "android tv", "bravia", "nvidia shield", "chromebook",
+            "android",
+            "galaxy",
+            "pixel",
+            "sm-g",
+            "sm-a",
+            "sm-s",
+            "oneplus",
+            "redmi",
+            "xiaomi",
+            "poco",
+            "huawei",
+            "honor",
+            "oppo",
+            "vivo",
+            "realme",
+            "chromecast",
+            "google tv",
+            "fire tv",
+            "firetv",
+            "androidtv",
+            "android tv",
+            "bravia",
+            "nvidia shield",
+            "chromebook",
             "chrome os",
         ],
     ) {
@@ -333,8 +415,21 @@ pub fn classify_device(input: &ClassifyInput<'_>) -> (String, Option<String>) {
     } else if contains_any(
         &text,
         &[
-            "windows", "win32", "win64", "microsoft", "msft", "xbox", "surface", "thinkpad",
-            "ideapad", "inspiron", "optiplex", "latitude", "elitebook", "probook", "windows nt",
+            "windows",
+            "win32",
+            "win64",
+            "microsoft",
+            "msft",
+            "xbox",
+            "surface",
+            "thinkpad",
+            "ideapad",
+            "inspiron",
+            "optiplex",
+            "latitude",
+            "elitebook",
+            "probook",
+            "windows nt",
         ],
     ) || (has_port(3389) && !contains_any(&vendor, &["linux", "synology", "qnap"]))
     {
@@ -350,9 +445,27 @@ pub fn classify_device(input: &ClassifyInput<'_>) -> (String, Option<String>) {
     } else if contains_any(
         &text,
         &[
-            "linux", "ubuntu", "debian", "raspbian", "raspberry", "synology", "diskstation", "dsm",
-            "qnap", "pihole", "pi-hole", "home assistant", "homeassistant", "proxmox", "truenas",
-            "freenas", "unraid", "esphome", "tasmota", "sonos", "plex",
+            "linux",
+            "ubuntu",
+            "debian",
+            "raspbian",
+            "raspberry",
+            "synology",
+            "diskstation",
+            "dsm",
+            "qnap",
+            "pihole",
+            "pi-hole",
+            "home assistant",
+            "homeassistant",
+            "proxmox",
+            "truenas",
+            "freenas",
+            "unraid",
+            "esphome",
+            "tasmota",
+            "sonos",
+            "plex",
         ],
     ) {
         os = Some("Linux".into());
@@ -361,25 +474,114 @@ pub fn classify_device(input: &ClassifyInput<'_>) -> (String, Option<String>) {
     } else if contains_any(&text, &["nintendo switch", "nintendo"]) {
         os = Some("Horizon OS".into());
     } else if vendor.contains("apple") {
-        os = Some(if mdns_hints { "Apple device".into() } else { "Apple device".into() });
+        let _ = mdns_hints;
+        os = Some("Apple device".into());
     }
 
     // ---- Device type ----
     let mut kind = "unknown".to_string();
 
     if input.is_gateway
-        || contains_any(&vendor, &["tp-link", "netgear", "ubiquiti", "mikrotik", "d-link", "linksys", "eero", "fritz", "arris", "technicolor", "calix", "actiontec", "zyxel", "ruckus", "cambium", "juniper", "aruba", "meraki", "extreme networks", "avm gmbh", "sagemcom", "sercomm", "huawei technologies"])
-        || contains_any(&hostname, &["router", "gateway", "openwrt", "unifi", "fritz.box", "pfsense", "opnsense", "access point", "repeater", "extender"])
+        || contains_any(
+            &vendor,
+            &[
+                "tp-link",
+                "netgear",
+                "ubiquiti",
+                "mikrotik",
+                "d-link",
+                "linksys",
+                "eero",
+                "fritz",
+                "arris",
+                "technicolor",
+                "calix",
+                "actiontec",
+                "zyxel",
+                "ruckus",
+                "cambium",
+                "juniper",
+                "aruba",
+                "meraki",
+                "extreme networks",
+                "avm gmbh",
+                "sagemcom",
+                "sercomm",
+                "huawei technologies",
+            ],
+        )
+        || contains_any(
+            &hostname,
+            &[
+                "router",
+                "gateway",
+                "openwrt",
+                "unifi",
+                "fritz.box",
+                "pfsense",
+                "opnsense",
+                "access point",
+                "repeater",
+                "extender",
+            ],
+        )
     {
         kind = "router".into();
     }
 
-    if kind == "unknown" && (contains_any(&text, &["printer", "laserjet", "deskjet", "officejet", "envy ", "epson", "brother", "canon ", "pixma", "imageclass", "xerox", "kyocera", "ricoh", "lexmark", "labelwriter", "dymo", "zebra ", "hp ", "hewlett-packard", "hewlett packard"])
-        || has_port(9100) || has_port(515) || has_port(631) || service_kinds.contains(&"printer"))
+    if kind == "unknown"
+        && (contains_any(
+            &text,
+            &[
+                "printer",
+                "laserjet",
+                "deskjet",
+                "officejet",
+                "envy ",
+                "epson",
+                "brother",
+                "canon ",
+                "pixma",
+                "imageclass",
+                "xerox",
+                "kyocera",
+                "ricoh",
+                "lexmark",
+                "labelwriter",
+                "dymo",
+                "zebra ",
+                "hp ",
+                "hewlett-packard",
+                "hewlett packard",
+            ],
+        ) || has_port(9100)
+            || has_port(515)
+            || has_port(631)
+            || service_kinds.contains(&"printer"))
     {
         // "hp" is common in other product lines; require a printer signal or port.
-        let printer_signal = contains_any(&text, &["printer", "laserjet", "deskjet", "officejet", "epson", "brother", "pixma", "imageclass", "xerox", "kyocera", "ricoh", "lexmark", "labelwriter", "dymo"])
-            || has_port(9100) || has_port(515) || has_port(631) || service_kinds.contains(&"printer")
+        let printer_signal = contains_any(
+            &text,
+            &[
+                "printer",
+                "laserjet",
+                "deskjet",
+                "officejet",
+                "epson",
+                "brother",
+                "pixma",
+                "imageclass",
+                "xerox",
+                "kyocera",
+                "ricoh",
+                "lexmark",
+                "labelwriter",
+                "dymo",
+            ],
+        ) || has_port(9100)
+            || has_port(515)
+            || has_port(631)
+            || service_kinds.contains(&"printer")
             || (vendor.contains("hewlett") && (has_port(80) || has_port(443)))
             || (vendor == "seiko epson corporation");
         if printer_signal {
@@ -388,15 +590,57 @@ pub fn classify_device(input: &ClassifyInput<'_>) -> (String, Option<String>) {
     }
 
     if kind == "unknown"
-        && (contains_any(&text, &["camera", "ipcam", "ip cam", "hikvision", "dahua", "reolink", "amcrest", "foscam", "axis communications", "arlo", "wyze cam", "doorbell", "webcam", "nest cam", "unifi protect", "g4 bullet", "eufy security"])
-            || (has_port(554) && contains_any(&text, &["cam", "cctv", "nvr", "dvr"])))
+        && (contains_any(
+            &text,
+            &[
+                "camera",
+                "ipcam",
+                "ip cam",
+                "hikvision",
+                "dahua",
+                "reolink",
+                "amcrest",
+                "foscam",
+                "axis communications",
+                "arlo",
+                "wyze cam",
+                "doorbell",
+                "webcam",
+                "nest cam",
+                "unifi protect",
+                "g4 bullet",
+                "eufy security",
+            ],
+        ) || (has_port(554) && contains_any(&text, &["cam", "cctv", "nvr", "dvr"])))
     {
         kind = "camera".into();
     }
 
     if kind == "unknown"
         && (service_kinds.contains(&"tv")
-            || contains_any(&text, &["apple tv", "appletv", "chromecast", "google tv", "android tv", "fire tv", "firetv", "roku", "smart tv", "smarttv", "bravia", "nvidia shield", "mi box", "formuler", "webos tv", "samsung tv", "tizen", "hbbtv"])
+            || contains_any(
+                &text,
+                &[
+                    "apple tv",
+                    "appletv",
+                    "chromecast",
+                    "google tv",
+                    "android tv",
+                    "fire tv",
+                    "firetv",
+                    "roku",
+                    "smart tv",
+                    "smarttv",
+                    "bravia",
+                    "nvidia shield",
+                    "mi box",
+                    "formuler",
+                    "webos tv",
+                    "samsung tv",
+                    "tizen",
+                    "hbbtv",
+                ],
+            )
             || (contains_any(&text, &["tv", "television"]) && !contains_any(&text, &["tv remote"])))
     {
         kind = "tv".into();
@@ -404,88 +648,318 @@ pub fn classify_device(input: &ClassifyInput<'_>) -> (String, Option<String>) {
 
     if kind == "unknown"
         && (service_kinds.contains(&"speaker")
-            || contains_any(&text, &["sonos", "homepod", "echo dot", "echo show", "echo studio", "amazon echo", "alexa", "speaker", "soundbar", "bose ", "jbl ", "denon", "yamaha", "heos", "musiccast", "volumio", "wiim", "room audio"]))
+            || contains_any(
+                &text,
+                &[
+                    "sonos",
+                    "homepod",
+                    "echo dot",
+                    "echo show",
+                    "echo studio",
+                    "amazon echo",
+                    "alexa",
+                    "speaker",
+                    "soundbar",
+                    "bose ",
+                    "jbl ",
+                    "denon",
+                    "yamaha",
+                    "heos",
+                    "musiccast",
+                    "volumio",
+                    "wiim",
+                    "room audio",
+                ],
+            ))
     {
         kind = "speaker".into();
     }
 
     if kind == "unknown"
-        && contains_any(&text, &["playstation", "ps4", "ps5", "xbox", "nintendo switch", "nintendo", "steam deck"])
+        && contains_any(
+            &text,
+            &[
+                "playstation",
+                "ps4",
+                "ps5",
+                "xbox",
+                "nintendo switch",
+                "nintendo",
+                "steam deck",
+            ],
+        )
     {
         kind = "console".into();
     }
 
     if kind == "unknown"
-        && contains_any(&text, &["ipad", "tablet", "galaxy tab", "sm-t", "sm-x", "kindle", "fire hd", "pixel c", "matepad", "tab "])
+        && contains_any(
+            &text,
+            &[
+                "ipad",
+                "tablet",
+                "galaxy tab",
+                "sm-t",
+                "sm-x",
+                "kindle",
+                "fire hd",
+                "pixel c",
+                "matepad",
+                "tab ",
+            ],
+        )
     {
         kind = "tablet".into();
     }
 
     if kind == "unknown"
-        && (contains_any(&text, &["iphone", "android phone", "pixel ", "galaxy s", "sm-g", "sm-a", "sm-s", "oneplus", "redmi", "poco ", "moto g", "motorola", "phone", "mobile", "apple mobile", "apple-mobdev"])
-            || has_port(62078)
-            || input.services.iter().any(|s| s.name.to_ascii_lowercase().contains("apple mobile device")))
+        && (contains_any(
+            &text,
+            &[
+                "iphone",
+                "android phone",
+                "pixel ",
+                "galaxy s",
+                "sm-g",
+                "sm-a",
+                "sm-s",
+                "oneplus",
+                "redmi",
+                "poco ",
+                "moto g",
+                "motorola",
+                "phone",
+                "mobile",
+                "apple mobile",
+                "apple-mobdev",
+            ],
+        ) || has_port(62078)
+            || input
+                .services
+                .iter()
+                .any(|s| s.name.to_ascii_lowercase().contains("apple mobile device")))
     {
         kind = "phone".into();
     }
 
     if kind == "unknown"
-        && contains_any(&text, &["watch", "wear os", "apple watch", "fitbit", "garmin", "wearable"])
+        && contains_any(
+            &text,
+            &[
+                "watch",
+                "wear os",
+                "apple watch",
+                "fitbit",
+                "garmin",
+                "wearable",
+            ],
+        )
     {
         kind = "wearable".into();
     }
 
     if kind == "unknown"
-        && contains_any(&text, &["nas", "synology", "diskstation", "qnap", "freenas", "truenas", "unraid", "openmediavault", "terramaster", "my cloud", "file server", "time capsule"])
+        && contains_any(
+            &text,
+            &[
+                "nas",
+                "synology",
+                "diskstation",
+                "qnap",
+                "freenas",
+                "truenas",
+                "unraid",
+                "openmediavault",
+                "terramaster",
+                "my cloud",
+                "file server",
+                "time capsule",
+            ],
+        )
     {
         kind = "nas".into();
     }
 
     if kind == "unknown"
-        && contains_any(&text, &["server", "proxmox", "esxi", "vcenter", "portainer", "docker", "kubernetes", "unraid", "home assistant", "homeassistant", "pi-hole", "pihole"])
+        && contains_any(
+            &text,
+            &[
+                "server",
+                "proxmox",
+                "esxi",
+                "vcenter",
+                "portainer",
+                "docker",
+                "kubernetes",
+                "unraid",
+                "home assistant",
+                "homeassistant",
+                "pi-hole",
+                "pihole",
+            ],
+        )
     {
         kind = "server".into();
     }
 
     if kind == "unknown"
-        && (contains_any(&text, &["macbook", "thinkpad", "laptop", "notebook", "ideapad", "inspiron", "xps ", "surface laptop", "elitebook", "probook", "zenbook", "vivobook", "chromebook", "latitude"])
-            || (vendor.contains("apple") && contains_any(&text, &["macbook"])))
+        && (contains_any(
+            &text,
+            &[
+                "macbook",
+                "thinkpad",
+                "laptop",
+                "notebook",
+                "ideapad",
+                "inspiron",
+                "xps ",
+                "surface laptop",
+                "elitebook",
+                "probook",
+                "zenbook",
+                "vivobook",
+                "chromebook",
+                "latitude",
+            ],
+        ) || (vendor.contains("apple") && contains_any(&text, &["macbook"])))
     {
         kind = "laptop".into();
     }
 
     if kind == "unknown"
-        && contains_any(&text, &["desktop", "imac", "mac mini", "mac studio", "mac pro", "optiplex", "thinkcentre", "precision", "workstation", "raspberry pi", "raspberry"])
+        && contains_any(
+            &text,
+            &[
+                "desktop",
+                "imac",
+                "mac mini",
+                "mac studio",
+                "mac pro",
+                "optiplex",
+                "thinkcentre",
+                "precision",
+                "workstation",
+                "raspberry pi",
+                "raspberry",
+            ],
+        )
     {
         kind = "desktop".into();
     }
 
     if kind == "unknown"
-        && contains_any(&text, &["hue ", "philips", "smartthings", "tuya", "shelly", "tasmota", "espressif", "esp32", "esp8266", "nest thermostat", "ecobee", "thermostat", "smart plug", "smart bulb", "tradfri", "aqara", "zigbee", "matter", "homekit", "smart-home", "smart home", "homey", "hubitat"])
+        && contains_any(
+            &text,
+            &[
+                "hue ",
+                "philips",
+                "smartthings",
+                "tuya",
+                "shelly",
+                "tasmota",
+                "espressif",
+                "esp32",
+                "esp8266",
+                "nest thermostat",
+                "ecobee",
+                "thermostat",
+                "smart plug",
+                "smart bulb",
+                "tradfri",
+                "aqara",
+                "zigbee",
+                "matter",
+                "homekit",
+                "smart-home",
+                "smart home",
+                "homey",
+                "hubitat",
+            ],
+        )
     {
         kind = "smart-home".into();
     }
 
     if kind == "unknown"
-        && (contains_any(&text, &["espressif", "realtek semiconductor", "tuya", "sonoff", "wemos", "particle", "iot", "shelly", "tasmota", "wyze", "eufy", "switchbot"])
-            || service_kinds.contains(&"iot") || service_kinds.contains(&"smart-home"))
+        && (contains_any(
+            &text,
+            &[
+                "espressif",
+                "realtek semiconductor",
+                "tuya",
+                "sonoff",
+                "wemos",
+                "particle",
+                "iot",
+                "shelly",
+                "tasmota",
+                "wyze",
+                "eufy",
+                "switchbot",
+            ],
+        ) || service_kinds.contains(&"iot")
+            || service_kinds.contains(&"smart-home"))
     {
         kind = "iot".into();
     }
 
     if kind == "unknown"
-        && (contains_any(&text, &["windows", "linux", "ubuntu", "debian", "desktop", "computer", "workstation"])
-            || has_port(3389)
+        && (contains_any(
+            &text,
+            &[
+                "windows",
+                "linux",
+                "ubuntu",
+                "debian",
+                "desktop",
+                "computer",
+                "workstation",
+            ],
+        ) || has_port(3389)
             || has_port(445)
             || (has_port(139) && (has_port(22) || has_port(80) || has_port(443)))
-            || (contains_any(&vendor, &["dell", "lenovo", "hp inc", "hewlett-packard", "asustek", "asrock", "micro-star", "gigabyte", "intel corporation", "framework"]) ))
+            || (contains_any(
+                &vendor,
+                &[
+                    "dell",
+                    "lenovo",
+                    "hp inc",
+                    "hewlett-packard",
+                    "asustek",
+                    "asrock",
+                    "micro-star",
+                    "gigabyte",
+                    "intel corporation",
+                    "framework",
+                ],
+            )))
     {
         kind = "computer".into();
     }
 
     if kind == "unknown"
-        && (contains_any(&vendor, &["apple", "samsung electronics", "google", "xiaomi", "huawei", "lg electronics", "sony", "amazon technologies", "roku", "vizio", "hisense", "tcl", "motorola", "oneplus", "oppo", "vivo", "nothing technology"])
-            || mdns_hints)
+        && (contains_any(
+            &vendor,
+            &[
+                "apple",
+                "samsung electronics",
+                "google",
+                "xiaomi",
+                "huawei",
+                "lg electronics",
+                "sony",
+                "amazon technologies",
+                "roku",
+                "vizio",
+                "hisense",
+                "tcl",
+                "motorola",
+                "oneplus",
+                "oppo",
+                "vivo",
+                "nothing technology",
+            ],
+        ) || mdns_hints)
     {
         // A known consumer vendor with no stronger hint: keep it as a general
         // personal device instead of pretending to know the exact form factor.
@@ -523,7 +997,10 @@ mod tests {
     fn parses_port_specs() {
         assert!(parse_port_spec("none").unwrap().is_empty());
         assert_eq!(parse_port_spec("top:3").unwrap(), vec![80, 443, 22]);
-        assert_eq!(parse_port_spec("22,80,443,8000-8002").unwrap(), vec![22, 80, 443, 8000, 8001, 8002]);
+        assert_eq!(
+            parse_port_spec("22,80,443,8000-8002").unwrap(),
+            vec![22, 80, 443, 8000, 8001, 8002]
+        );
         assert!(parse_port_spec("9000-8000").is_err());
         assert!(parse_port_spec("abc").is_err());
         assert!(parse_port_spec("0").is_err());
@@ -533,15 +1010,27 @@ mod tests {
     fn classifies_common_devices() {
         assert_eq!(classify("Apple, Inc.", "iphone", false).0, "phone");
         assert_eq!(classify("Apple, Inc.", "MacBook-Pro", false).0, "laptop");
-        assert_eq!(classify("Synology Incorporated", "diskstation", false).0, "nas");
-        assert_eq!(classify("Espressif Inc.", "esp-abc123", false).0, "smart-home");
+        assert_eq!(
+            classify("Synology Incorporated", "diskstation", false).0,
+            "nas"
+        );
+        assert_eq!(
+            classify("Espressif Inc.", "esp-abc123", false).0,
+            "smart-home"
+        );
         assert_eq!(classify("TP-Link", "home", true).0, "router");
-        assert_eq!(classify("Seiko Epson Corporation", "EPSON123", false).0, "printer");
+        assert_eq!(
+            classify("Seiko Epson Corporation", "EPSON123", false).0,
+            "printer"
+        );
     }
 
     #[test]
     fn describes_services() {
-        assert_eq!(describe_mdns_service("_googlecast._tcp.local.").1, "Google Cast");
+        assert_eq!(
+            describe_mdns_service("_googlecast._tcp.local.").1,
+            "Google Cast"
+        );
         assert_eq!(describe_mdns_service("_weird._tcp.local").0, "service");
     }
 }

@@ -1,8 +1,6 @@
 //! Local network facts: interfaces, gateway, DNS, Wi-Fi and the ARP/neighbour table.
 
-use crate::model::{
-    arch_name, hostname_string, now_ms, os_label, os_name, NetworkInfo, WifiInfo,
-};
+use crate::model::{arch_name, hostname_string, now_ms, os_label, os_name, NetworkInfo, WifiInfo};
 #[cfg(any(not(target_os = "android"), test))]
 use crate::vendor::normalize_mac;
 use if_addrs::{get_if_addrs, IfAddr};
@@ -74,7 +72,12 @@ pub fn local_ipv4_interfaces() -> Vec<LocalInterface> {
     };
     for iface in ifaces {
         if let IfAddr::V4(v4) = iface.addr {
-            let prefix = v4.netmask.octets().iter().map(|b| b.count_ones() as u8).sum();
+            let prefix = v4
+                .netmask
+                .octets()
+                .iter()
+                .map(|b| b.count_ones() as u8)
+                .sum();
             out.push(LocalInterface {
                 name: iface.name.clone(),
                 ip: v4.ip,
@@ -178,7 +181,10 @@ fn gateway_from_proc_route() -> Option<(Option<Ipv4Addr>, Option<String>)> {
 
 #[cfg(not(target_os = "android"))]
 fn gateway_from_ip_route() -> Option<(Option<Ipv4Addr>, Option<String>)> {
-    let out = hidden_command("ip").args(["-4", "route", "show", "default"]).output().ok()?;
+    let out = hidden_command("ip")
+        .args(["-4", "route", "show", "default"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -203,7 +209,10 @@ fn gateway_from_ip_route() -> Option<(Option<Ipv4Addr>, Option<String>)> {
 
 #[cfg(windows)]
 fn gateway_from_windows_route() -> Option<(Option<Ipv4Addr>, Option<String>)> {
-    let out = hidden_command("route").args(["print", "-4"]).output().ok()?;
+    let out = hidden_command("route")
+        .args(["print", "-4"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -351,7 +360,6 @@ fn wifi_info_linux() -> Option<WifiInfo> {
                 }
             } else if let Some(sig) = line.strip_prefix("signal:") {
                 let dbm: i32 = sig
-                    .trim()
                     .split_whitespace()
                     .next()
                     .and_then(|s| s.parse().ok())
@@ -400,7 +408,10 @@ fn wifi_info_linux() -> Option<WifiInfo> {
 
 #[cfg(windows)]
 fn wifi_info_windows() -> Option<WifiInfo> {
-    let out = hidden_command("netsh").args(["wlan", "show", "interfaces"]).output().ok()?;
+    let out = hidden_command("netsh")
+        .args(["wlan", "show", "interfaces"])
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -469,7 +480,11 @@ pub fn read_arp_table() -> Vec<ArpEntry> {
             if entries.is_empty() {
                 if let Ok(out) = hidden_command("ip").args(["-4", "neigh", "show"]).output() {
                     if out.status.success() {
-                        parse_ip_neigh(&String::from_utf8_lossy(&out.stdout), &mut entries, &mut seen);
+                        parse_ip_neigh(
+                            &String::from_utf8_lossy(&out.stdout),
+                            &mut entries,
+                            &mut seen,
+                        );
                     }
                 }
             }
@@ -478,7 +493,11 @@ pub fn read_arp_table() -> Vec<ArpEntry> {
         {
             if let Ok(out) = hidden_command("arp").args(["-a"]).output() {
                 if out.status.success() {
-                    parse_windows_arp(&String::from_utf8_lossy(&out.stdout), &mut entries, &mut seen);
+                    parse_windows_arp(
+                        &String::from_utf8_lossy(&out.stdout),
+                        &mut entries,
+                        &mut seen,
+                    );
                 }
             }
         }
@@ -522,7 +541,8 @@ fn parse_proc_arp(text: &str, entries: &mut Vec<ArpEntry>, seen: &mut HashSet<Ip
         if f.len() < 4 {
             continue;
         }
-        let flags = u32::from_str_radix(f[2].trim_start_matches("0x").trim_start_matches("0X"), 16).unwrap_or(0);
+        let flags = u32::from_str_radix(f[2].trim_start_matches("0x").trim_start_matches("0X"), 16)
+            .unwrap_or(0);
         if flags & 0x2 == 0 {
             continue;
         }
@@ -617,7 +637,11 @@ pub fn collect_local_network_info() -> NetworkInfo {
                 ipv4: vec![li.ip.to_string()],
                 ipv6: Vec::new(),
                 cidr,
-                gateway: if is_gw_iface { gateway.map(|g| g.to_string()) } else { None },
+                gateway: if is_gw_iface {
+                    gateway.map(|g| g.to_string())
+                } else {
+                    None
+                },
                 is_loopback: li.is_loopback,
                 is_private: li.ip.is_private(),
             });
@@ -646,7 +670,10 @@ pub fn collect_local_network_info() -> NetworkInfo {
         .filter(|i| !i.is_loopback && !i.ip.is_link_local())
         .max_by_key(|i| {
             let mut score = 0;
-            if i.network().map(|n| n.contains(&gateway.unwrap_or(Ipv4Addr::UNSPECIFIED))).unwrap_or(false) {
+            if i.network()
+                .map(|n| n.contains(&gateway.unwrap_or(Ipv4Addr::UNSPECIFIED)))
+                .unwrap_or(false)
+            {
                 score += 10;
             }
             if i.ip.is_private() {
@@ -688,7 +715,8 @@ mod tests {
 
     #[test]
     fn parses_proc_arp() {
-        let text = "IP address       HW type     Flags       HW address            Mask     Device\n\
+        let text =
+            "IP address       HW type     Flags       HW address            Mask     Device\n\
                     192.168.1.1      0x1         0x2         aa:bb:cc:dd:ee:ff     *        eth0\n\
                     192.168.1.9      0x1         0x0         00:00:00:00:00:00     *        eth0\n";
         let mut e = Vec::new();

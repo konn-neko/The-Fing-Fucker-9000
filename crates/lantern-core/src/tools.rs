@@ -26,10 +26,13 @@ pub async fn reverse_dns(ip: Ipv4Addr) -> Option<String> {
         Ok(r) => r,
         Err(_) => TokioAsyncResolver::tokio(ResolverConfig::default(), ResolverOpts::default()),
     };
-    let lookup = timeout(Duration::from_millis(1500), resolver.reverse_lookup(IpAddr::V4(ip)))
-        .await
-        .ok()?
-        .ok()?;
+    let lookup = timeout(
+        Duration::from_millis(1500),
+        resolver.reverse_lookup(IpAddr::V4(ip)),
+    )
+    .await
+    .ok()?
+    .ok()?;
     let name = lookup.iter().next()?.to_utf8();
     let name = name.trim_end_matches('.').to_string();
     let ip_text = ip.to_string();
@@ -55,11 +58,14 @@ pub async fn resolve_host(host: &str) -> Result<IpAddr, String> {
     {
         return Err("host must be an IP address or a valid hostname".into());
     }
-    let addrs: Vec<SocketAddr> = timeout(Duration::from_millis(4000), tokio::net::lookup_host((host, 0)))
-        .await
-        .map_err(|_| format!("DNS lookup timed out for {host}"))?
-        .map_err(|e| format!("DNS lookup failed for {host}: {e}"))?
-        .collect();
+    let addrs: Vec<SocketAddr> = timeout(
+        Duration::from_millis(4000),
+        tokio::net::lookup_host((host, 0)),
+    )
+    .await
+    .map_err(|_| format!("DNS lookup timed out for {host}"))?
+    .map_err(|e| format!("DNS lookup failed for {host}: {e}"))?
+    .collect();
     addrs
         .iter()
         .find(|a| a.is_ipv4())
@@ -101,7 +107,11 @@ pub fn parse_ping_output(output: &str, count: u32) -> PingResult {
             .collect();
         if let Ok(ms) = num.parse::<f64>() {
             // "time<1ms" is a sub-millisecond reply; record it as 1 ms.
-            times.push(if lower[t_idx + 4..].starts_with('<') { ms.max(0.5) } else { ms });
+            times.push(if lower[t_idx + 4..].starts_with('<') {
+                ms.max(0.5)
+            } else {
+                ms
+            });
         }
         if let Some(ttl_idx) = lower.find("ttl=") {
             let digits: String = lower[ttl_idx + 4..]
@@ -176,7 +186,16 @@ fn traceroute_command(host: &str, max_hops: u8, program: &str) -> tokio::process
         if program == "tracepath" {
             cmd.args(["-n", "-m", &max_hops.to_string(), host]);
         } else {
-            cmd.args(["-n", "-q", "1", "-w", "1", "-m", &max_hops.to_string(), host]);
+            cmd.args([
+                "-n",
+                "-q",
+                "1",
+                "-w",
+                "1",
+                "-m",
+                &max_hops.to_string(),
+                host,
+            ]);
         }
         cmd
     }
@@ -191,17 +210,17 @@ pub fn parse_traceroute(output: &str, max_hops: u8) -> Vec<TracerouteHop> {
         }
         let mut parts = trimmed.split_whitespace();
         let Some(first) = parts.next() else { continue };
-        let Ok(hop_num) = first.parse::<u32>() else { continue };
+        let Ok(hop_num) = first.parse::<u32>() else {
+            continue;
+        };
         if hop_num == 0 || hop_num > max_hops as u32 {
             continue;
         }
         let rest: Vec<&str> = parts.collect();
-        let host = rest
-            .iter()
-            .find_map(|tok| {
-                let cleaned = tok.trim_matches(|c| c == '(' || c == ')' || c == ',');
-                cleaned.parse::<IpAddr>().ok().map(|ip| ip.to_string())
-            });
+        let host = rest.iter().find_map(|tok| {
+            let cleaned = tok.trim_matches(|c| c == '(' || c == ')' || c == ',');
+            cleaned.parse::<IpAddr>().ok().map(|ip| ip.to_string())
+        });
         hops.push(TracerouteHop {
             hop: hop_num,
             host,
@@ -213,11 +232,20 @@ pub fn parse_traceroute(output: &str, max_hops: u8) -> Vec<TracerouteHop> {
 
 pub async fn traceroute(host: &str, max_hops: Option<u8>) -> Result<TracerouteResult, String> {
     let host = host.trim();
-    if host.is_empty() || host.len() > 253 || !host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':') {
+    if host.is_empty()
+        || host.len() > 253
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':')
+    {
         return Err("host must be an IP address or hostname".into());
     }
     let max_hops = max_hops.unwrap_or(20).clamp(1, 30);
-    let programs: &[&str] = if cfg!(windows) { &["tracert"] } else { &["traceroute", "tracepath"] };
+    let programs: &[&str] = if cfg!(windows) {
+        &["tracert"]
+    } else {
+        &["traceroute", "tracepath"]
+    };
     let mut last_err = String::from("no traceroute program found");
     for program in programs {
         let fut = traceroute_command(host, max_hops, program).output();
@@ -279,17 +307,15 @@ async fn dns_lookup_with(
     label: &str,
 ) -> Vec<DnsAnswer> {
     let mut out = Vec::new();
-    match timeout(Duration::from_millis(6000), resolver.lookup(name, rtype)).await {
-        Ok(Ok(lookup)) => {
-            for rdata in lookup.iter() {
-                out.push(DnsAnswer {
-                    record_type: label.to_string(),
-                    value: format_dns_value(label, rdata.to_string()),
-                    ttl: None,
-                });
-            }
+    if let Ok(Ok(lookup)) = timeout(Duration::from_millis(6000), resolver.lookup(name, rtype)).await
+    {
+        for rdata in lookup.iter() {
+            out.push(DnsAnswer {
+                record_type: label.to_string(),
+                value: format_dns_value(label, rdata.to_string()),
+                ttl: None,
+            });
         }
-        _ => {}
     }
     out
 }
@@ -420,7 +446,15 @@ pub async fn port_scan(
     let timeout_ms = timeout_ms.unwrap_or(500).clamp(100, 5000);
     let concurrency = concurrency.unwrap_or(256).clamp(4, 1024);
     let started = Instant::now();
-    let found = scan_ports_on_host(ip, &ports, timeout_ms, concurrency, true, timeout_ms.min(500)).await;
+    let found = scan_ports_on_host(
+        ip,
+        &ports,
+        timeout_ms,
+        concurrency,
+        true,
+        timeout_ms.min(500),
+    )
+    .await;
     Ok(PortScanResult {
         host: host.trim().to_string(),
         resolved_ip: Some(ip.to_string()),
@@ -482,7 +516,11 @@ pub async fn whois(query: &str) -> Result<WhoisResult, String> {
         let lower = line.to_ascii_lowercase();
         for key in ["refer:", "whois:"] {
             if let Some(rest) = lower.strip_prefix(key) {
-                let server = rest.trim().trim_start_matches("whois://").trim_end_matches('/').to_string();
+                let server = rest
+                    .trim()
+                    .trim_start_matches("whois://")
+                    .trim_end_matches('/')
+                    .to_string();
                 if !server.is_empty() && server != "whois.iana.org" {
                     referral = Some(server);
                 }
@@ -528,7 +566,9 @@ pub async fn wake_on_lan(mac: &str, broadcast: Option<&str>) -> Result<Vec<Strin
     let packet = wol_packet(mac)?;
     let mut targets: Vec<Ipv4Addr> = Vec::new();
     if let Some(b) = broadcast.map(str::trim).filter(|b| !b.is_empty()) {
-        let ip: Ipv4Addr = b.parse().map_err(|_| "broadcast must be an IPv4 address".to_string())?;
+        let ip: Ipv4Addr = b
+            .parse()
+            .map_err(|_| "broadcast must be an IPv4 address".to_string())?;
         targets.push(ip);
     } else {
         targets.push(Ipv4Addr::BROADCAST);
@@ -548,12 +588,18 @@ pub async fn wake_on_lan(mac: &str, broadcast: Option<&str>) -> Result<Vec<Strin
             }
         }
     }
-    let sock = UdpSocket::bind("0.0.0.0:0").await.map_err(|e| e.to_string())?;
+    let sock = UdpSocket::bind("0.0.0.0:0")
+        .await
+        .map_err(|e| e.to_string())?;
     sock.set_broadcast(true).map_err(|e| e.to_string())?;
     let mut sent = Vec::new();
     for ip in targets {
         for port in [9u16, 7u16] {
-            if sock.send_to(&packet, SocketAddr::from((ip, port))).await.is_ok() {
+            if sock
+                .send_to(&packet, SocketAddr::from((ip, port)))
+                .await
+                .is_ok()
+            {
                 let label = format!("{ip}:{port}");
                 if !sent.contains(&label) {
                     sent.push(label);
@@ -628,7 +674,11 @@ pub async fn speedtest(duration_secs: Option<u64>) -> Result<SpeedTestResult, St
             .send()
             .await
             .map_err(|e| format!("download test failed: {e}"))?;
-        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("download stream failed: {e}"))? {
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("download stream failed: {e}"))?
+        {
             dl_bytes += chunk.len() as u64;
             if Instant::now() >= dl_deadline || dl_bytes >= max_dl {
                 break;
@@ -655,7 +705,10 @@ pub async fn speedtest(duration_secs: Option<u64>) -> Result<SpeedTestResult, St
         let status = resp.status();
         let _ = resp.bytes().await;
         if !status.is_success() {
-            return Err(format!("upload test was rejected with HTTP {}", status.as_u16()));
+            return Err(format!(
+                "upload test was rejected with HTTP {}",
+                status.as_u16()
+            ));
         }
         ul_bytes += payload.len() as u64;
     }

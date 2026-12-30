@@ -22,14 +22,17 @@ import {
   Sparkles,
   Trash2,
   TriangleAlert,
+  Upload,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { useApp, useLiveRefresh } from '../context';
 import type {
+  ApiSessionInfo,
   ApiTokenInfo,
   FeatureFlags,
   GeneralSettings,
+  ImportResult,
   RelayStatus,
   ScanProfile,
   SystemMeta,
@@ -49,7 +52,7 @@ import {
   type SidebarPref,
   type ThemePref,
 } from '../appearance';
-import { cx, downloadBlob, formatRelative, formatUptime } from '../utils';
+import { cx, downloadBlob, formatDateTime, formatRelative, formatUptime } from '../utils';
 import {
   Badge,
   ConfirmDialog,
@@ -666,15 +669,20 @@ function AndroidBackgroundCard() {
 // ===========================================================================
 
 function GeneralTab() {
-  const { api, navigate, toast } = useApp();
+  const { api, navigate, toast, refreshBootstrap } = useApp();
   const [general, setGeneral] = useState<GeneralSettings | null>(null);
   const [profiles, setProfiles] = useState<ScanProfile[]>([]);
   const [name, setName] = useState('');
   const [profileId, setProfileId] = useState('');
+  const [scanDays, setScanDays] = useState('0');
+  const [eventDays, setEventDays] = useState('0');
+  const [speedDays, setSpeedDays] = useState('0');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const loaded = useRef(false);
 
   const load = useCallback(async () => {
@@ -685,6 +693,9 @@ function GeneralTab() {
       setProfiles(p);
       setName(g.network_name);
       setProfileId(g.default_profile);
+      setScanDays(String(g.scan_retention_days ?? 0));
+      setEventDays(String(g.event_retention_days ?? 0));
+      setSpeedDays(String(g.speedtest_retention_days ?? 0));
       setError(null);
       loaded.current = true;
     } catch (err) {
@@ -698,7 +709,18 @@ function GeneralTab() {
     void load();
   }, [load]);
 
-  const dirty = !!general && (name.trim() !== general.network_name || profileId !== general.default_profile);
+  const retentionValue = (value: string) => {
+    const n = Number(value);
+    return Number.isFinite(n) ? Math.max(0, Math.min(3650, Math.round(n))) : 0;
+  };
+
+  const dirty =
+    !!general &&
+    (name.trim() !== general.network_name ||
+      profileId !== general.default_profile ||
+      retentionValue(scanDays) !== (general.scan_retention_days ?? 0) ||
+      retentionValue(eventDays) !== (general.event_retention_days ?? 0) ||
+      retentionValue(speedDays) !== (general.speedtest_retention_days ?? 0));
 
   const save = async (e: FormEvent) => {
     e.preventDefault();
@@ -710,11 +732,20 @@ function GeneralTab() {
     try {
       const g = await api<GeneralSettings>('/settings/general', {
         method: 'PATCH',
-        json: { network_name: name.trim(), default_profile: profileId },
+        json: {
+          network_name: name.trim(),
+          default_profile: profileId,
+          scan_retention_days: retentionValue(scanDays),
+          event_retention_days: retentionValue(eventDays),
+          speedtest_retention_days: retentionValue(speedDays),
+        },
       });
       setGeneral(g);
       setName(g.network_name);
       setProfileId(g.default_profile);
+      setScanDays(String(g.scan_retention_days ?? 0));
+      setEventDays(String(g.event_retention_days ?? 0));
+      setSpeedDays(String(g.speedtest_retention_days ?? 0));
       toast('Settings saved', 'success');
     } catch (err) {
       toast(errorMessage(err), 'error');
@@ -734,6 +765,32 @@ function GeneralTab() {
       toast(errorMessage(err), 'error');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const importFile = async (file: File) => {
+    setImporting(true);
+    try {
+      let payload: unknown;
+      try {
+        payload = JSON.parse(await file.text());
+      } catch {
+        throw new Error('That file is not valid JSON.');
+      }
+      const res = await api<ImportResult>('/import', { method: 'POST', json: payload });
+      const total = Object.values(res.imported || {}).reduce((a, b) => a + b, 0);
+      const skipped = Object.values(res.skipped || {}).reduce((a, b) => a + b, 0);
+      toast(
+        `Backup imported: ${total} item${total === 1 ? '' : 's'} added or updated${skipped ? `, ${skipped} skipped` : ''}`,
+        'success',
+      );
+      await refreshBootstrap();
+      await load();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setImporting(false);
+      if (fileRef.current) fileRef.current.value = '';
     }
   };
 
@@ -768,6 +825,15 @@ function GeneralTab() {
               ))}
             </select>
           </Field>
+          <Field label="Keep scan history (days)" htmlFor="gen-ret-scan" hint="Scans older than this are removed. 0 keeps them forever.">
+            <input id="gen-ret-scan" type="number" className="input" min={0} max={3650} value={scanDays} onChange={(e) => setScanDays(e.target.value)} />
+          </Field>
+          <Field label="Keep activity history (days)" htmlFor="gen-ret-events" hint="Removes old events, webhook delivery history and device uptime samples. 0 keeps them forever.">
+            <input id="gen-ret-events" type="number" className="input" min={0} max={3650} value={eventDays} onChange={(e) => setEventDays(e.target.value)} />
+          </Field>
+          <Field label="Keep speed tests (days)" htmlFor="gen-ret-speed" hint="Speed tests older than this are removed. 0 keeps them forever.">
+            <input id="gen-ret-speed" type="number" className="input" min={0} max={3650} value={speedDays} onChange={(e) => setSpeedDays(e.target.value)} />
+          </Field>
           <div className="span-2 form-actions">
             <button type="button" className="btn btn-secondary" onClick={() => navigate('scans', 'profiles')}>
               <SlidersHorizontal size={15} /> Manage scan profiles
@@ -789,16 +855,31 @@ function GeneralTab() {
         </div>
         <div className="export-row">
           <div>
-            <strong>Export a full backup</strong>
-            <p className="section-hint">Downloads a JSON file with devices, custom profiles, scan history, events, speed tests and settings. Keep it private — it describes your network and may include notes.</p>
+            <strong>Export or import a backup</strong>
+            <p className="section-hint">Export downloads a JSON file with devices, custom profiles, scan history, events, speed tests, schedules, webhooks and settings. Import adds or updates those items from a backup; existing items that are not in the file are kept.</p>
           </div>
-          <button type="button" className="btn btn-secondary" onClick={() => void exportData()} disabled={exporting}>
-            {exporting ? <Spinner size={15} /> : <Download size={15} />} Export JSON
-          </button>
+          <div className="export-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => void exportData()} disabled={exporting || importing}>
+              {exporting ? <Spinner size={15} /> : <Download size={15} />} Export JSON
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => fileRef.current?.click()} disabled={importing || exporting}>
+              {importing ? <Spinner size={15} /> : <Upload size={15} />} Import JSON
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void importFile(file);
+              }}
+            />
+          </div>
         </div>
         <div className="info-strip subtle">
           <FileJson size={15} />
-          <span>Format: <span className="mono">lantern-export-v1</span>. API tokens, passwords and the relay enrollment token are never included in exports.</span>
+          <span>Format: <span className="mono">lantern-export-v1</span>. API tokens, passwords and the relay enrollment token are never included in exports. Webhook signing secrets are included, so keep backup files private.</span>
         </div>
       </section>
     </div>
@@ -821,10 +902,15 @@ function SecurityTab() {
   const [tokensLoading, setTokensLoading] = useState(true);
   const [tokensError, setTokensError] = useState<string | null>(null);
   const [tokenName, setTokenName] = useState('');
+  const [tokenScope, setTokenScope] = useState<'full' | 'read'>('full');
+  const [tokenExpiry, setTokenExpiry] = useState('never');
   const [tokenBusy, setTokenBusy] = useState(false);
   const [newToken, setNewToken] = useState<string | null>(null);
   const [deleteToken, setDeleteToken] = useState<ApiTokenInfo | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [sessions, setSessions] = useState<ApiSessionInfo[]>([]);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [revokingSession, setRevokingSession] = useState<string | null>(null);
 
   const localAuth = bootstrap.auth_enabled && !bootstrap.auth_disabled && !cloud;
 
@@ -844,9 +930,34 @@ function SecurityTab() {
     }
   }, [api, localAuth]);
 
+  const loadSessions = useCallback(async () => {
+    if (!localAuth) return;
+    try {
+      const list = await api<ApiSessionInfo[]>('/auth/sessions');
+      setSessions(list);
+      setSessionsError(null);
+    } catch (err) {
+      setSessionsError(errorMessage(err));
+    }
+  }, [api, localAuth]);
+
   useEffect(() => {
     void loadTokens();
-  }, [loadTokens]);
+    void loadSessions();
+  }, [loadTokens, loadSessions]);
+
+  const revokeSession = async (id: string) => {
+    setRevokingSession(id);
+    try {
+      await api(`/auth/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      toast('Session revoked', 'success');
+      await loadSessions();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setRevokingSession(null);
+    }
+  };
 
   const changePassword = async (e: FormEvent) => {
     e.preventDefault();
@@ -890,7 +1001,11 @@ function SecurityTab() {
     try {
       const res = await api<{ token: string; info: ApiTokenInfo }>('/auth/tokens', {
         method: 'POST',
-        json: { name: tokenName.trim() },
+        json: {
+          name: tokenName.trim(),
+          scope: tokenScope,
+          expires_in_days: tokenExpiry === 'never' ? null : Number(tokenExpiry),
+        },
       });
       setNewToken(res.token);
       setTokenName('');
@@ -993,7 +1108,7 @@ function SecurityTab() {
             <span className="settings-card-icon"><KeyRound size={18} /></span>
             <div>
               <h2>API tokens</h2>
-              <p>For scripts and integrations. Send a token as <span className="mono">Authorization: Bearer lt_…</span>. Tokens have full admin access, so keep them secret.</p>
+              <p>For scripts and integrations. Send a token as <span className="mono">Authorization: Bearer lt_…</span>. Choose full access or read-only, and an optional expiry. Keep tokens secret.</p>
             </div>
           </div>
 
@@ -1022,6 +1137,16 @@ function SecurityTab() {
               onChange={(e) => setTokenName(e.target.value)}
               aria-label="New token name"
             />
+            <select className="select" value={tokenScope} onChange={(e) => setTokenScope(e.target.value as 'full' | 'read')} aria-label="Token scope">
+              <option value="full">Full access</option>
+              <option value="read">Read-only (GET requests)</option>
+            </select>
+            <select className="select" value={tokenExpiry} onChange={(e) => setTokenExpiry(e.target.value)} aria-label="Token expiry">
+              <option value="never">Never expires</option>
+              <option value="7">Expires in 7 days</option>
+              <option value="30">Expires in 30 days</option>
+              <option value="90">Expires in 90 days</option>
+            </select>
             <button type="submit" className="btn btn-primary" disabled={tokenBusy || !tokenName.trim()}>
               {tokenBusy ? <Spinner size={15} /> : <Plus size={15} />} Create token
             </button>
@@ -1040,6 +1165,8 @@ function SecurityTab() {
                   <tr>
                     <th>Name</th>
                     <th>Prefix</th>
+                    <th>Scope</th>
+                    <th>Expires</th>
                     <th>Created</th>
                     <th>Last used</th>
                     <th aria-label="Actions" />
@@ -1050,6 +1177,8 @@ function SecurityTab() {
                     <tr key={t.id}>
                       <td><strong>{t.name}</strong></td>
                       <td className="mono">{t.prefix}…</td>
+                      <td><Badge tone={t.scope === 'read' ? 'info' : 'neutral'}>{t.scope === 'read' ? 'Read-only' : 'Full access'}</Badge></td>
+                      <td>{t.expires_at ? formatDateTime(t.expires_at) : 'Never'}</td>
                       <td>{formatRelative(t.created_at)}</td>
                       <td>{t.last_used_at ? formatRelative(t.last_used_at) : 'Never'}</td>
                       <td>
@@ -1066,13 +1195,45 @@ function SecurityTab() {
 
           <div className="session-row">
             <div>
-              <strong>Current session</strong>
-              <small>Sign out of this browser when you are done.</small>
+              <strong>Active sessions</strong>
+              <small>Browsers signed in to this account. Revoke any you do not recognise.</small>
             </div>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => void logout()}>
-              Log out
+              Log out this browser
             </button>
           </div>
+          {sessionsError ? (
+            <p className="section-hint">{sessionsError}</p>
+          ) : sessions.length > 0 ? (
+            <div className="table-wrap">
+              <table className="data-table compact">
+                <thead>
+                  <tr>
+                    <th>Started</th>
+                    <th>Expires</th>
+                    <th>Status</th>
+                    <th aria-label="Actions" />
+                  </tr>
+                </thead>
+                <tbody>
+                  {sessions.map((s) => (
+                    <tr key={s.id}>
+                      <td>{formatDateTime(s.created_at)}</td>
+                      <td>{formatDateTime(s.expires_at)}</td>
+                      <td>{s.current ? <Badge tone="success">This browser</Badge> : <Badge tone="neutral">Signed in</Badge>}</td>
+                      <td>
+                        {!s.current && (
+                          <button type="button" className="btn btn-danger-soft btn-xs" onClick={() => void revokeSession(s.id)} disabled={revokingSession === s.id}>
+                            {revokingSession === s.id ? <Spinner size={12} /> : null} Revoke
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
         </section>
       )}
 

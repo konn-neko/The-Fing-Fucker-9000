@@ -17,11 +17,16 @@ integrations can use them directly.
 Enabled by default. Three ways to authenticate:
 
 1. **Session cookie** (web UI): `POST /api/auth/login` with
-   `{"username":"admin","password":"..."}` sets an `HttpOnly`, `SameSite=Lax`
-   cookie. Call `POST /api/auth/logout` to end it.
+   `{"username":"admin","password":"..."}` sets an `HttpOnly`,
+   `SameSite=Strict` cookie (plus `Secure` on HTTPS or forwarded HTTPS
+   requests). Call `POST /api/auth/logout` to end it. Sessions expire after
+   30 days and can be listed and revoked in Settings → Security.
 2. **Bearer API token**: create tokens under Settings → Security or with
    `POST /api/auth/tokens`. Send `Authorization: Bearer lt_...`. The full token
-   is shown only once; only its hash is stored.
+   is shown only once; only its hash is stored. Tokens have a `scope`:
+   `full` (default) or `read` (only safe `GET` requests; other requests return
+   `403`). An optional `expires_in_days` (1–3650) sets an expiry; expired
+   tokens are rejected.
 3. **First-run setup**: when no users exist, `POST /api/auth/setup` creates the
    admin account. If `LANTERN_ADMIN_PASSWORD` is set in the environment on
    first start, the server seeds that account automatically.
@@ -29,8 +34,12 @@ Enabled by default. Three ways to authenticate:
 Use `--no-auth` / `LANTERN_DISABLE_AUTH=true` only on loopback or a trusted
 network.
 
-After 10 failed sign-in attempts for the same username within 5 minutes,
-`POST /api/auth/login` returns `429` until the window passes.
+After 10 failed sign-in attempts for the same username within 5 minutes, or
+30 failed attempts from the same client IP within 5 minutes,
+`POST /api/auth/login` returns `429` until the window passes. Loopback peers
+(the local UI and relay tunnel traffic) are not limited by IP. A trusted
+proxy (`--trust-proxy` / `LANTERN_TRUST_PROXY`) uses the first
+`X-Forwarded-For` address for this limit.
 
 ### Auth routes
 
@@ -43,9 +52,11 @@ After 10 failed sign-in attempts for the same username within 5 minutes,
 | `POST` | `/api/auth/logout` | Ends the session |
 | `GET` | `/api/auth/me` | Current user |
 | `POST` | `/api/auth/password` | Change password `{current_password, new_password}` |
-| `GET` | `/api/auth/tokens` | List API tokens (metadata only) |
-| `POST` | `/api/auth/tokens` | Create token `{name}`; response includes the `lt_...` token once |
+| `GET` | `/api/auth/tokens` | List tokens with `scope` and `expires_at` (no secrets) |
+| `POST` | `/api/auth/tokens` | Create token `{name, scope?, expires_in_days?}`; response includes the `lt_...` token once. `scope` is `full` or `read`; `expires_in_days` is 1–3650 |
 | `DELETE` | `/api/auth/tokens/{id}` | Revoke a token |
+| `GET` | `/api/auth/sessions` | List active browser sessions (public `id`, `created_at`, `expires_at`, `current`) |
+| `DELETE` | `/api/auth/sessions/{id}` | Revoke another session; the current session must use logout |
 | `GET` | `/api/system/meta` | Version, OS, host, data dir, uptime, features, relay status |
 
 Example with a token:
@@ -71,6 +82,13 @@ name is shown in the error message when disabled.
 | `DELETE` | `/api/devices/{id}` | Forget a device |
 | `POST` | `/api/devices/{id}/wake` | Send a Wake-on-LAN magic packet (needs a known MAC) |
 | `GET` | `/api/devices/{id}/events` | Event history for the device |
+| `GET` | `/api/devices/{id}/uptime` | Online history. Query: `days` (1–90, default 7). Returns `uptime_percent` (`null` without history), `since`, `now`, `online` and `samples` (`[{ts, online}]`, last 100 state changes) |
+
+A device keeps its MAC address and ID when a later scan cannot read its MAC
+(identity is merged by IP). When an online device opens new ports, the change
+is stored and a `device.ports` event is created. Online/offline changes are
+recorded for uptime history. Old IP-only duplicate rows for the same address
+are merged into the device with the MAC address.
 
 ### Scans, profiles and schedules
 
@@ -85,10 +103,26 @@ name is shown in the error message when disabled.
 | `POST` | `/api/profiles` | Create a custom profile |
 | `PUT` | `/api/profiles/{id}` | Update a custom profile |
 | `DELETE` | `/api/profiles/{id}` | Delete a custom profile |
-| `GET` | `/api/schedules` | Scheduled scans |
-| `POST` | `/api/schedules` | Create schedule `{name, profile_id, target, interval_minutes, enabled}` |
-| `PATCH` | `/api/schedules/{id}` | Partial update (for example `{enabled:false}`) |
+| `GET` | `/api/schedules` | Scheduled scans and speed tests |
+| `POST` | `/api/schedules` | Create a schedule (see fields below) |
+| `PATCH` | `/api/schedules/{id}` | Partial update (for example `{enabled:false}`); send `daily_time: ""` to clear daily mode, `target: null` (or `""`) to clear a scan target and `clear_utc_offset: true` to use agent local time |
 | `DELETE` | `/api/schedules/{id}` | Delete schedule |
+
+Schedule fields:
+
+- `kind`: `scan` (default) or `speedtest`. A `speedtest` schedule runs the
+  built-in speed test and emits the `speedtest.completed` event (or
+  `speedtest.failed` when it fails). `profile_id` is required for `scan`
+  schedules and ignored for `speedtest`.
+- `interval_minutes`: repeat interval, 1–43200. Required for interval
+  schedules; defaults to 1440 when `daily_time` is set.
+- `daily_time`: optional `HH:MM` (24-hour clock) to run at a fixed time each
+  day. `PATCH` with `""` returns to interval mode.
+- `utc_offset_minutes`: optional fixed UTC offset, −720 to 840, used with
+  `daily_time`. Omit or send `clear_utc_offset: true` to follow the agent’s
+  local time zone.
+- `name`, `target`, `enabled` as before. `next_run_at` is recalculated when
+  timing changes or a paused schedule is resumed.
 
 Built-in profiles: `quick`, `balanced`, `deep`, `passive`, `quiet`. A scan
 profile controls discovery methods (`arp`, `mdns`, `ssdp`, `netbios`,
@@ -125,7 +159,7 @@ Tool calls are synchronous and return when finished. Each tool has its own
 feature flag (`tool_ping`, `tool_traceroute`, `tool_dns`, `tool_whois`,
 `tool_portscan`, `tool_wol`, `speedtest`, `stun`, `nat_mapping`).
 
-### Events, webhooks and export
+### Events, webhooks, backup and retention
 
 | Method | Path | Notes |
 | --- | --- | --- |
@@ -133,14 +167,30 @@ feature flag (`tool_ping`, `tool_traceroute`, `tool_dns`, `tool_whois`,
 | `POST` | `/api/events/{id}/read` | Mark one event read |
 | `POST` | `/api/events/read-all` | Mark all read |
 | `DELETE` | `/api/events` | Clear events |
-| `GET` | `/api/webhooks` | List webhooks and last delivery status |
-| `POST` | `/api/webhooks` | Create `{name, url, secret?, events, enabled}` |
+| `GET` | `/api/webhooks` | List webhooks with `format` and last delivery status |
+| `POST` | `/api/webhooks` | Create `{name, url, secret?, format?, events, enabled}` |
 | `PUT` | `/api/webhooks/{id}` | Update. Omit `secret` to keep it, send `" "` to clear it |
-| `DELETE` | `/api/webhooks/{id}` | Delete webhook |
-| `POST` | `/api/webhooks/{id}/test` | Send a test delivery |
-| `GET` | `/api/export` | Full JSON backup (settings, devices, profiles, scans, events, webhooks) |
+| `DELETE` | `/api/webhooks/{id}` | Delete webhook and its delivery history |
+| `POST` | `/api/webhooks/{id}/test` | Send a test delivery (with retries) |
+| `GET` | `/api/webhooks/{id}/deliveries` | Recent delivery attempts (newest first, up to 25): `{id, event_kind, event_id, ok, status, attempts, duration_ms, created_at}` |
+| `GET` | `/api/export` | Full JSON backup (`lantern-export-v1`): settings, devices, profiles, scans, events, speed tests, schedules and webhooks |
+| `POST` | `/api/import` | Import a backup JSON file (same format) |
 
-Webhook deliveries are `POST` requests with a JSON body:
+Webhook events: `device.new`, `device.offline`, `device.back_online`,
+`device.ports` (a known device opened new ports), `scan.completed`,
+`scan.failed`, `speedtest.completed` and `system`. An empty `events` list
+subscribes to all events.
+
+`format` selects the payload shape: `json` (default), `slack`, `discord` or
+`ntfy`.
+
+- `json`: the full envelope below. When a signing secret is set, the request
+  carries `X-Lantern-Signature: sha256=<hex HMAC-SHA256 of the raw body>`.
+- `slack`: `{"text": "<event title>: <message>"}`.
+- `discord`: `{"content": "<event title>: <message>"}`.
+- `ntfy`: plain-text body `<event title>: <message>` with a `Title` header.
+
+JSON envelope:
 
 ```json
 {
@@ -150,17 +200,38 @@ Webhook deliveries are `POST` requests with a JSON body:
 }
 ```
 
-Headers: `X-Lantern-Event` (event kind), `X-Lantern-Delivery` (event id) and,
-when a signing secret is set, `X-Lantern-Signature: sha256=<hex HMAC-SHA256 of
-the raw body>`.
+All formats send the `X-Lantern-Event` (event kind) and `X-Lantern-Delivery`
+(event id) headers. Each delivery is tried up to 3 times: immediately, after
+2 seconds and after 8 seconds. Each attempt has a 6-second timeout. Every
+delivery (success or failure) is stored in the delivery history. Test
+deliveries also use the retry sequence.
+
+Backup and restore:
+
+- `GET /api/export` returns `{"format": "lantern-export-v1", "exported_at": ..., ...}`
+  with `devices`, `profiles`, `scans`, `events`, `speedtests`, `schedules`,
+  `webhooks` and `settings`. API tokens, passwords and the relay enrollment
+  token are never included. Webhook signing secrets are included, so keep
+  backup files private.
+- `POST /api/import` takes the same object and adds or updates items by ID.
+  It does not delete existing items that are absent from the file. Settings
+  from the file are applied. The response is
+  `{"ok": true, "imported": {devices, profiles, scans, events, speedtests, schedules, webhooks}, "skipped": {...}}`.
+- The JSON request body limit is 32 MB.
+
+Data retention is configured in General settings: `scan_retention_days`,
+`event_retention_days` and `speedtest_retention_days`. `0` keeps records
+forever; values up to 3650 remove older scans, events (with device uptime
+samples and webhook delivery history) and speed tests. Pruning runs hourly
+and right after settings are saved.
 
 ### Settings
 
 | Method | Path | Notes |
 | --- | --- | --- |
 | `PATCH` | `/api/settings/features` | Partial feature flags object, e.g. `{"speedtest": false}` |
-| `GET` | `/api/settings/general` | Network name and default scan profile |
-| `PATCH` | `/api/settings/general` | `{network_name?, default_profile?}` |
+| `GET` | `/api/settings/general` | Network name, default scan profile and retention days |
+| `PATCH` | `/api/settings/general` | `{network_name?, default_profile?, scan_retention_days?, event_retention_days?, speedtest_retention_days?}` (retention: 0–3650 days, 0 = keep forever) |
 | `GET` | `/api/settings/relay` | Relay URL, token, name and live status |
 | `PUT` | `/api/settings/relay` | `{enabled, relay_url, token?, agent_name?}`. Blank token keeps the stored one |
 
@@ -178,7 +249,7 @@ The relay runs the same auth, settings and bootstrap routes as an agent, plus:
 | `POST` | `/api/relay/agents` | Enroll an agent `{name}`. Returns `{agent, token, enroll_command}`; token shown once |
 | `PATCH` | `/api/relay/agents/{id}` | Rename `{name}` |
 | `DELETE` | `/api/relay/agents/{id}` | Remove the agent and invalidate its token |
-| `ANY` | `/api/relay/agents/{id}/proxy/{*path}` | Proxied request to the agent's API/UI path (for example `.../proxy/api/dashboard`) through the tunnel |
+| `ANY` | `/api/relay/agents/{id}/proxy/{*path}` | Proxied request to the agent's API/UI path (for example `.../proxy/api/dashboard`) through the tunnel. Response bodies are streamed as they arrive through a bounded per-request buffer (a slow client applies backpressure instead of growing relay memory); the relay waits up to 300 seconds for response headers and cancels the agent request when the client disconnects |
 | `GET` | `/api/relay/agents/{id}/tunnel-ws` | WebSocket bridge to the agent's `/api/ws` |
 
 Agent tunnel endpoint (public, authenticated by the enrollment token):

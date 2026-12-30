@@ -15,12 +15,27 @@ pub enum AgentFrame {
     Heartbeat {
         meta: AgentMeta,
     },
+    /// Complete (buffered) response, used for small errors and older agents.
     HttpResponse {
         id: String,
         status: u16,
         headers: Vec<(String, String)>,
         /// Base64 encoded body.
         body: String,
+    },
+    /// Streaming response: status and headers arrive first, then chunks, then end.
+    HttpResponseStart {
+        id: String,
+        status: u16,
+        headers: Vec<(String, String)>,
+    },
+    HttpResponseChunk {
+        id: String,
+        /// Base64 encoded body chunk.
+        data: String,
+    },
+    HttpResponseEnd {
+        id: String,
     },
     WsMessage {
         id: String,
@@ -54,6 +69,10 @@ pub enum RelayFrame {
         headers: Vec<(String, String)>,
         /// Base64 encoded body.
         body: String,
+    },
+    /// Ask the agent to stop streaming a response (client went away).
+    HttpCancel {
+        id: String,
     },
     WsOpen {
         id: String,
@@ -107,6 +126,23 @@ mod tests {
         };
         let text = serde_json::to_string(&a).unwrap();
         assert!(text.contains("\"type\":\"heartbeat\""));
+
+        let start = AgentFrame::HttpResponseStart {
+            id: "1".into(),
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+        };
+        let text = serde_json::to_string(&start).unwrap();
+        assert!(text.contains("\"type\":\"http_response_start\""));
+        let chunk = AgentFrame::HttpResponseChunk {
+            id: "1".into(),
+            data: b64_encode(b"hello"),
+        };
+        let text = serde_json::to_string(&chunk).unwrap();
+        assert!(text.contains("\"type\":\"http_response_chunk\""));
+        let cancel = RelayFrame::HttpCancel { id: "1".into() };
+        let text = serde_json::to_string(&cancel).unwrap();
+        assert!(text.contains("\"type\":\"http_cancel\""));
     }
 
     #[test]

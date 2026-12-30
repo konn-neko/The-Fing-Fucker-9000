@@ -5,6 +5,7 @@ import {
   CheckCheck,
   ChevronRight,
   ExternalLink,
+  History,
   Pencil,
   Plus,
   RefreshCw,
@@ -15,7 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp, useLiveRefresh } from '../context';
-import type { EventRecord, Webhook, WebhookInput } from '../types';
+import type { EventRecord, Webhook, WebhookDelivery, WebhookFormat, WebhookInput } from '../types';
 import { errorMessage } from '../api';
 import { EVENT_KIND_FILTERS, eventMeta, matchesKindFilter } from '../eventMeta';
 import { cx, dateGroupLabel, formatDateTime, formatRelative } from '../utils';
@@ -39,9 +40,18 @@ const WEBHOOK_EVENT_OPTIONS: { value: string; label: string; hint: string }[] = 
   { value: 'device.new', label: 'New device', hint: 'A device appeared for the first time.' },
   { value: 'device.offline', label: 'Device offline', hint: 'A previously online device stopped answering.' },
   { value: 'device.back_online', label: 'Device back online', hint: 'A known device came back.' },
+  { value: 'device.ports', label: 'New open ports', hint: 'A known device started answering on a new port.' },
   { value: 'scan.completed', label: 'Scan completed', hint: 'A scan finished successfully.' },
   { value: 'scan.failed', label: 'Scan failed', hint: 'A scan could not finish.' },
+  { value: 'speedtest.completed', label: 'Speed test completed', hint: 'A manual or scheduled speed test finished.' },
   { value: 'system', label: 'System', hint: 'Agent start-up and system notices.' },
+];
+
+const WEBHOOK_FORMATS: { value: WebhookFormat; label: string; hint: string }[] = [
+  { value: 'json', label: 'Lantern JSON', hint: 'Full event envelope with X-Lantern-* headers and optional HMAC signature.' },
+  { value: 'slack', label: 'Slack', hint: 'Slack incoming webhook JSON ({"text": "..."}).' },
+  { value: 'discord', label: 'Discord', hint: 'Discord webhook JSON ({"content": "..."}).' },
+  { value: 'ntfy', label: 'ntfy', hint: 'Plain text body for an ntfy topic URL, with a Title header.' },
 ];
 
 function WebhookModal({
@@ -58,6 +68,7 @@ function WebhookModal({
   const [url, setUrl] = useState(initial?.url || '');
   const [secret, setSecret] = useState('');
   const [removeSecret, setRemoveSecret] = useState(false);
+  const [format, setFormat] = useState<WebhookFormat>((initial?.format as WebhookFormat) || 'json');
   const [events, setEvents] = useState<string[]>(initial?.events || []);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [busy, setBusy] = useState(false);
@@ -78,6 +89,7 @@ function WebhookModal({
       const body: WebhookInput = {
         name: name.trim(),
         url: url.trim(),
+        format,
         events,
         enabled,
       };
@@ -104,7 +116,7 @@ function WebhookModal({
       onClose={onClose}
       size="md"
       title={initial ? 'Edit webhook' : 'New webhook'}
-      subtitle="Lantern sends a JSON POST request to this URL when selected events happen."
+      subtitle="Lantern sends a POST request to this URL when selected events happen. Failed deliveries are retried twice (after 2 s and 8 s)."
       footer={
         <>
           <button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancel</button>
@@ -121,6 +133,13 @@ function WebhookModal({
         </Field>
         <Field label="Endpoint URL" className="span-2" htmlFor="wh-url" hint="Must be reachable from the agent. HTTPS is strongly recommended.">
           <input id="wh-url" className="input mono" value={url} placeholder="https://example.com/hooks/lantern" onChange={(e) => setUrl(e.target.value)} spellCheck={false} />
+        </Field>
+        <Field label="Payload format" className="span-2" htmlFor="wh-format" hint={WEBHOOK_FORMATS.find((f) => f.value === format)?.hint || ''}>
+          <select id="wh-format" className="select" value={format} onChange={(e) => setFormat(e.target.value as WebhookFormat)}>
+            {WEBHOOK_FORMATS.map((f) => (
+              <option key={f.value} value={f.value}>{f.label}</option>
+            ))}
+          </select>
         </Field>
         <Field
           label="Signing secret (optional)"
@@ -203,7 +222,35 @@ export function ActivityPage() {
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [deliveries, setDeliveries] = useState<WebhookDelivery[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const hooksLoaded = useRef(false);
+
+  const loadDeliveries = useCallback(
+    async (hookId: string) => {
+      setHistoryLoading(true);
+      try {
+        const list = await api<WebhookDelivery[]>(`/webhooks/${encodeURIComponent(hookId)}/deliveries`);
+        setDeliveries(list);
+      } catch (err) {
+        toast(errorMessage(err), 'error');
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [api, toast],
+  );
+
+  const toggleHistory = (hookId: string) => {
+    if (historyFor === hookId) {
+      setHistoryFor(null);
+      return;
+    }
+    setHistoryFor(hookId);
+    setDeliveries([]);
+    void loadDeliveries(hookId);
+  };
 
   const loadEvents = useCallback(
     async (initial = false) => {
@@ -299,7 +346,7 @@ export function ActivityPage() {
     try {
       const updated = await api<Webhook>(`/webhooks/${encodeURIComponent(hook.id)}`, {
         method: 'PUT',
-        json: { name: hook.name, url: hook.url, events: hook.events, enabled } satisfies WebhookInput,
+        json: { name: hook.name, url: hook.url, format: hook.format || 'json', events: hook.events, enabled } satisfies WebhookInput,
       });
       setHooks((list) => list.map((h) => (h.id === hook.id ? updated : h)));
     } catch (err) {
@@ -549,7 +596,7 @@ export function ActivityPage() {
               <div className="info-strip">
                 <Send size={16} />
                 <span>
-                  Deliveries are JSON <span className="mono">POST</span> requests with headers <span className="mono">X-Lantern-Event</span>, <span className="mono">X-Lantern-Delivery</span> and, when a secret is set, <span className="mono">X-Lantern-Signature: sha256=…</span> (HMAC-SHA256 of the raw body). Delivery timeout is 6 seconds.
+                  Deliveries are <span className="mono">POST</span> requests with headers <span className="mono">X-Lantern-Event</span>, <span className="mono">X-Lantern-Delivery</span> and, when a secret is set, <span className="mono">X-Lantern-Signature: sha256=…</span> (HMAC-SHA256 of the raw body). Each delivery is tried up to 3 times (after 2 s and 8 s); the request timeout is 6 seconds. Formats: Lantern JSON, Slack, Discord or ntfy.
                 </span>
               </div>
               <div className="webhook-grid">
@@ -578,6 +625,7 @@ export function ActivityPage() {
                           h.events.map((ev) => <Badge key={ev} tone="neutral">{ev}</Badge>)
                         )}
                         {h.secret && <Badge tone="violet">Signed</Badge>}
+                        {h.format && h.format !== 'json' && <Badge tone="info">{h.format}</Badge>}
                       </div>
                       <div className="webhook-status">
                         <span className="muted">Last delivery</span>
@@ -600,10 +648,46 @@ export function ActivityPage() {
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setHookModal({ initial: h })}>
                           <Pencil size={14} /> Edit
                         </button>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => toggleHistory(h.id)}>
+                          <History size={14} /> History
+                        </button>
                         <button type="button" className="icon-btn danger-hover push-right" title="Delete webhook" aria-label={`Delete webhook ${h.name}`} onClick={() => setDeleteHook(h)}>
                           <Trash2 size={15} />
                         </button>
                       </div>
+                      {historyFor === h.id && (
+                        <div className="webhook-history">
+                          {historyLoading ? (
+                            <small>Loading delivery history…</small>
+                          ) : deliveries.length === 0 ? (
+                            <small>No deliveries recorded yet.</small>
+                          ) : (
+                            <table className="data-table compact">
+                              <thead>
+                                <tr>
+                                  <th>When</th>
+                                  <th>Event</th>
+                                  <th>Result</th>
+                                  <th>Tries</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {deliveries.map((d) => (
+                                  <tr key={d.id}>
+                                    <td title={formatDateTime(d.created_at)}>{formatRelative(d.created_at)}</td>
+                                    <td className="mono">{d.event_kind}</td>
+                                    <td title={d.status}>
+                                      <Badge tone={d.ok ? 'success' : 'danger'}>{d.ok ? 'Delivered' : 'Failed'}</Badge>{' '}
+                                      <small className="mono">{d.status}</small>
+                                    </td>
+                                    <td>{d.attempts}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                      )}
                     </article>
                   );
                 })}

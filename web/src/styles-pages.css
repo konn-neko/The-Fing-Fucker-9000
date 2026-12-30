@@ -2295,6 +2295,50 @@
   color: var(--muted);
   margin-top: 2px;
 }
+.export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: 0 0 auto !important;
+}
+.webhook-history {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+}
+.webhook-history small {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.uptime-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.uptime-head strong {
+  font-size: 1.25rem;
+}
+.uptime-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin-bottom: 8px;
+}
+.uptime-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--border);
+}
+.uptime-dot.is-online {
+  background: var(--tone-success, #16a34a);
+}
+.uptime-dot.is-offline {
+  background: var(--tone-danger, #dc2626);
+}
 .relay-status-card {
   display: flex;
   flex-direction: column;

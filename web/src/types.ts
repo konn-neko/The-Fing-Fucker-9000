@@ -195,20 +195,26 @@ export interface EventRecord {
 export interface Schedule {
   id: string;
   name: string;
+  kind?: 'scan' | 'speedtest' | string;
   profile_id: string;
   target: string | null;
   interval_minutes: number;
+  daily_time?: string | null;
+  utc_offset_minutes?: number | null;
   enabled: boolean;
   created_at: number;
   last_run_at: number | null;
   next_run_at: number | null;
 }
 
+export type WebhookFormat = 'json' | 'slack' | 'discord' | 'ntfy';
+
 export interface Webhook {
   id: string;
   name: string;
   url: string;
   secret: string | null;
+  format?: WebhookFormat | string;
   events: string[];
   enabled: boolean;
   created_at: number;
@@ -221,8 +227,31 @@ export interface WebhookInput {
   url: string;
   secret?: string | null;
   clear_secret?: boolean;
+  format?: WebhookFormat | string | null;
   events: string[];
   enabled: boolean;
+}
+
+export interface WebhookDelivery {
+  id: string;
+  webhook_id: string;
+  event_kind: string;
+  event_id: string;
+  ok: boolean;
+  status: string;
+  attempts: number;
+  duration_ms: number;
+  created_at: number;
+}
+
+export interface DeviceUptime {
+  device_id: string;
+  days: number;
+  since: number;
+  now: number;
+  online: boolean;
+  uptime_percent: number | null;
+  samples: { ts: number; online: boolean }[];
 }
 
 export interface SpeedTestResult {
@@ -421,13 +450,31 @@ export interface ApiTokenInfo {
   id: string;
   name: string;
   prefix: string;
+  scope?: 'full' | 'read' | string;
+  expires_at?: number | null;
   created_at: number;
   last_used_at: number | null;
+}
+
+export interface ApiSessionInfo {
+  id: string;
+  created_at: number;
+  expires_at: number;
+  current: boolean;
+}
+
+export interface ImportResult {
+  ok: boolean;
+  imported: Record<string, number>;
+  skipped: Record<string, number>;
 }
 
 export interface GeneralSettings {
   network_name: string;
   default_profile: string;
+  scan_retention_days: number;
+  event_retention_days: number;
+  speedtest_retention_days: number;
 }
 
 export interface DashboardSummary {

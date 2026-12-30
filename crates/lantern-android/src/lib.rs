@@ -11,7 +11,7 @@ use jni::sys::{jboolean, jint, jlong, JNI_FALSE, JNI_TRUE};
 use jni::{JNIEnv, JavaVM};
 use lantern_server::state::{AppState, ServerConfig, ServerMode};
 use lantern_server::{bind_listener, build_router, create_state};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 use tokio::runtime::Runtime;
@@ -82,7 +82,8 @@ fn start_impl(files_dir: &str, disable_auth: bool) -> Result<u16, String> {
         return Err("Android files directory is empty".into());
     }
     let data_dir = PathBuf::from(files_dir).join("lantern");
-    std::fs::create_dir_all(&data_dir).map_err(|e| format!("could not create data directory: {e}"))?;
+    std::fs::create_dir_all(&data_dir)
+        .map_err(|e| format!("could not create data directory: {e}"))?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("lantern")
@@ -98,10 +99,7 @@ fn start_impl(files_dir: &str, disable_auth: bool) -> Result<u16, String> {
             0,
         ))
         .await?;
-        let port = listener
-            .local_addr()
-            .map_err(|e| e.to_string())?
-            .port();
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let mut config = ServerConfig::new(
             ServerMode::Agent,
             IpAddr::V4(Ipv4Addr::LOCALHOST),
@@ -115,7 +113,12 @@ fn start_impl(files_dir: &str, disable_auth: bool) -> Result<u16, String> {
         state.set_activity_hook(Arc::new(notify_host));
         let router = build_router(state.clone());
         tokio::spawn(async move {
-            if let Err(e) = axum::serve(listener, router).await {
+            if let Err(e) = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await
+            {
                 tracing::error!("Android agent server stopped: {e}");
             }
         });
@@ -195,7 +198,10 @@ pub extern "system" fn Java_dev_lantern_agent_NativeBridge_lastError<'local>(
     env: JNIEnv<'local>,
     _class: JClass<'local>,
 ) -> jni::sys::jstring {
-    let message = error_slot().lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let message = error_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     match env.new_string(message) {
         Ok(s) => s.into_raw(),
         Err(_) => std::ptr::null_mut(),

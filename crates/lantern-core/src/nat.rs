@@ -49,9 +49,8 @@ fn find_service(xml: &str) -> Option<(String, String)> {
     if let Some(idx) = lower.find("wanipconnection") {
         let tail = &xml[idx..];
         if let Some(control) = xml_tag(tail, "controlURL") {
-            let st = xml_tag(tail, "serviceType").unwrap_or_else(|| {
-                "urn:schemas-upnp-org:service:WANIPConnection:1".to_string()
-            });
+            let st = xml_tag(tail, "serviceType")
+                .unwrap_or_else(|| "urn:schemas-upnp-org:service:WANIPConnection:1".to_string());
             return Some((st, control));
         }
     }
@@ -152,7 +151,10 @@ async fn upnp_add_mapping(
         if let Ok(r) = client
             .post(control.as_str())
             .header("Content-Type", "text/xml; charset=\"utf-8\"")
-            .header("SOAPAction", format!("\"{service_type}#GetExternalIPAddress\""))
+            .header(
+                "SOAPAction",
+                format!("\"{service_type}#GetExternalIPAddress\""),
+            )
             .body(ext_body)
             .send()
             .await
@@ -187,7 +189,9 @@ async fn natpmp_add_mapping(
     proto: &str,
     lifetime: u32,
 ) -> Result<(u16, Option<String>), String> {
-    let sock = UdpSocket::bind("0.0.0.0:0").await.map_err(|e| e.to_string())?;
+    let sock = UdpSocket::bind("0.0.0.0:0")
+        .await
+        .map_err(|e| e.to_string())?;
     sock.connect(SocketAddr::from((gateway, 5351)))
         .await
         .map_err(|e| e.to_string())?;
@@ -212,7 +216,11 @@ async fn natpmp_add_mapping(
     };
 
     // 2. TCP/UDP port mapping request.
-    let op: u8 = if proto.eq_ignore_ascii_case("udp") { 2 } else { 1 };
+    let op: u8 = if proto.eq_ignore_ascii_case("udp") {
+        2
+    } else {
+        1
+    };
     let mut req = [0u8; 12];
     req[0] = 0;
     req[1] = op;
@@ -237,7 +245,12 @@ async fn natpmp_add_mapping(
 }
 
 /// Create a port mapping on the default gateway. Tries UPnP first, then NAT-PMP.
-pub async fn map_port(port: u16, protocol: &str, lifetime_secs: u32, method: &str) -> PortMappingResult {
+pub async fn map_port(
+    port: u16,
+    protocol: &str,
+    lifetime_secs: u32,
+    method: &str,
+) -> PortMappingResult {
     let proto = normalize_proto(protocol);
     let lifetime = lifetime_secs.clamp(60, 604_800);
     let method = method.to_ascii_lowercase();
@@ -289,9 +302,17 @@ pub async fn map_port(port: u16, protocol: &str, lifetime_secs: u32, method: &st
                 }
             }
             let url = if proto == "TCP" {
-                external_ip
-                    .as_ref()
-                    .map(|ip| format!("http://{}:{}/", if ip.contains(':') { format!("[{ip}]") } else { ip.clone() }, ext_port))
+                external_ip.as_ref().map(|ip| {
+                    format!(
+                        "http://{}:{}/",
+                        if ip.contains(':') {
+                            format!("[{ip}]")
+                        } else {
+                            ip.clone()
+                        },
+                        ext_port
+                    )
+                })
             } else {
                 None
             };
@@ -325,7 +346,8 @@ pub async fn map_port(port: u16, protocol: &str, lifetime_secs: u32, method: &st
                 "No port mapping was created. {}{}",
                 errors.join("; "),
                 if errors.is_empty() { "" } else { ". " }
-            ) + "Use the cloud relay tunnel if your router does not support UPnP or NAT-PMP.",
+            )
+                + "Use the cloud relay tunnel if your router does not support UPnP or NAT-PMP.",
             url: None,
         },
     }

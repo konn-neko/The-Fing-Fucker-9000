@@ -307,7 +307,11 @@ fn strip_local(name: &str) -> String {
 /// Collect devices and services announced over multicast DNS.
 pub async fn mdns_discover(timeout_ms: u64) -> MdnsDiscovery {
     let mut result = MdnsDiscovery::default();
-    let sock = match socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, Some(socket2::Protocol::UDP)) {
+    let sock = match socket2::Socket::new(
+        socket2::Domain::IPV4,
+        socket2::Type::DGRAM,
+        Some(socket2::Protocol::UDP),
+    ) {
         Ok(s) => s,
         Err(_) => return result,
     };
@@ -354,14 +358,11 @@ pub async fn mdns_discover(timeout_ms: u64) -> MdnsDiscovery {
         }
         let remaining = total.saturating_sub(now.duration_since(started));
         let slice = Duration::from_millis(250).min(remaining);
-        match timeout(slice, udp.recv_from(&mut buf)).await {
-            Ok(Ok((n, _from))) => {
-                records.extend(parse_dns_records(&buf[..n]));
-                if records.len() > 2000 {
-                    break;
-                }
+        if let Ok(Ok((n, _from))) = timeout(slice, udp.recv_from(&mut buf)).await {
+            records.extend(parse_dns_records(&buf[..n]));
+            if records.len() > 2000 {
+                break;
             }
-            _ => {}
         }
     }
 
@@ -393,10 +394,8 @@ fn build_mdns_result(records: Vec<DnsRecord>, result: &mut MdnsDiscovery) {
                 }
                 txt.entry(name.clone()).or_insert(map);
             }
-            RData::Ptr(target) if rec.rtype == 12 => {
-                if name != "_services._dns-sd._udp.local" {
-                    ptrs.push((name.clone(), key(target)));
-                }
+            RData::Ptr(target) if rec.rtype == 12 && name != "_services._dns-sd._udp.local" => {
+                ptrs.push((name.clone(), key(target)));
             }
             _ => {}
         }
@@ -458,7 +457,10 @@ fn build_mdns_result(records: Vec<DnsRecord>, result: &mut MdnsDiscovery) {
         };
         let entry = result.services.entry(ip).or_default();
         // Deduplicate identical service announcements.
-        if !entry.iter().any(|s| s.kind == service.kind && s.name == service.name && s.port == service.port) {
+        if !entry
+            .iter()
+            .any(|s| s.kind == service.kind && s.name == service.name && s.port == service.port)
+        {
             entry.push(service);
         }
         if let Some(h) = hostname {
@@ -522,7 +524,13 @@ pub async fn ssdp_discover(timeout_ms: u64) -> Vec<SsdpDevice> {
             break;
         }
         let remaining = total.saturating_sub(now.duration_since(started));
-        match timeout(remaining.min(Duration::from_millis(250)), sock.recv_from(&mut buf)).await {
+        #[allow(clippy::single_match)]
+        match timeout(
+            remaining.min(Duration::from_millis(250)),
+            sock.recv_from(&mut buf),
+        )
+        .await
+        {
             Ok(Ok((n, from))) => {
                 let text = String::from_utf8_lossy(&buf[..n]).to_string();
                 let mut headers = HashMap::new();
@@ -533,7 +541,10 @@ pub async fn ssdp_discover(timeout_ms: u64) -> Vec<SsdpDevice> {
                 }
                 let location = ssdp_header(&headers, "location");
                 let usn = ssdp_header(&headers, "usn");
-                let dedup = location.clone().or(usn.clone()).unwrap_or_else(|| format!("{from}-{}", devices.len()));
+                let dedup = location
+                    .clone()
+                    .or(usn.clone())
+                    .unwrap_or_else(|| format!("{from}-{}", devices.len()));
                 if !seen.insert(dedup) {
                     continue;
                 }
@@ -605,14 +616,15 @@ pub fn xml_tag(xml: &str, tag: &str) -> Option<String> {
         let next_char = after.chars().next();
         if next_char == Some('>') {
             let content_start = start + open.len() + 1;
-            let Some(end_rel) = lower[content_start..].find(&close) else {
-                return None;
-            };
+            let end_rel = lower[content_start..].find(&close)?;
             let value = xml[content_start..content_start + end_rel].trim();
             if !value.is_empty() {
                 return Some(xml_unescape(value));
             }
-        } else if next_char.map(|c| c.is_ascii_whitespace() || c == '/').unwrap_or(false) {
+        } else if next_char
+            .map(|c| c.is_ascii_whitespace() || c == '/')
+            .unwrap_or(false)
+        {
             // Tag may have attributes: <friendlyName xml:lang="en">...</friendlyName>
             if let Some(gt) = after.find('>') {
                 let content_start = start + open.len() + gt + 1;
@@ -632,7 +644,11 @@ pub fn xml_tag(xml: &str, tag: &str) -> Option<String> {
     None
 }
 
-async fn fetch_limited_text(client: &reqwest::Client, url: &str, max_bytes: usize) -> Result<String, String> {
+async fn fetch_limited_text(
+    client: &reqwest::Client,
+    url: &str,
+    max_bytes: usize,
+) -> Result<String, String> {
     let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
@@ -713,7 +729,10 @@ pub fn parse_netbios_response(packet: &[u8], expect_txid: u16) -> Option<String>
                     break;
                 }
                 let raw = &packet[off..off + 15];
-                let name = String::from_utf8_lossy(raw).trim_end_matches(['\0', ' ']).trim().to_string();
+                let name = String::from_utf8_lossy(raw)
+                    .trim_end_matches(['\0', ' '])
+                    .trim()
+                    .to_string();
                 let suffix = packet[off + 15];
                 let name_flags = u16::from_be_bytes([packet[off + 16], packet[off + 17]]);
                 let is_group = name_flags & 0x8000 != 0;
@@ -723,7 +742,7 @@ pub fn parse_netbios_response(packet: &[u8], expect_txid: u16) -> Option<String>
                 if suffix == 0x00 && !name.starts_with('\u{1b}') {
                     return Some(name);
                 }
-                if fallback.is_none() && !matches!(suffix, 0x1c | 0x1d | 0x1e | 0x1f) {
+                if fallback.is_none() && !matches!(suffix, 0x1c..=0x1f) {
                     fallback = Some(name);
                 }
             }
@@ -754,7 +773,9 @@ async fn netbios_query_one(ip: Ipv4Addr, wait: Duration) -> Option<String> {
     let sock = UdpSocket::bind("0.0.0.0:0").await.ok()?;
     let txid: u16 = rand::thread_rng().gen();
     let packet = netbios_query_packet(txid);
-    sock.send_to(&packet, SocketAddr::from((ip, 137))).await.ok()?;
+    sock.send_to(&packet, SocketAddr::from((ip, 137)))
+        .await
+        .ok()?;
     let deadline = Instant::now() + wait;
     let mut buf = vec![0u8; 1500];
     loop {
@@ -865,7 +886,12 @@ pub async fn http_fingerprint(
             .headers()
             .get("content-type")
             .and_then(|v| v.to_str().ok())
-            .map(|ct| ct.contains("text") || ct.contains("html") || ct.contains("xml") || ct.contains("json"))
+            .map(|ct| {
+                ct.contains("text")
+                    || ct.contains("html")
+                    || ct.contains("xml")
+                    || ct.contains("json")
+            })
             .unwrap_or(true);
         if ct_ok {
             while let Ok(Some(chunk)) = resp.chunk().await {
@@ -934,7 +960,10 @@ mod tests {
     #[test]
     fn parses_xml_tags_and_entities() {
         let xml = "<root><friendlyName xml:lang=\"en\">Living Room &amp; TV</friendlyName><modelName>X1</modelName></root>";
-        assert_eq!(xml_tag(xml, "friendlyName").as_deref(), Some("Living Room & TV"));
+        assert_eq!(
+            xml_tag(xml, "friendlyName").as_deref(),
+            Some("Living Room & TV")
+        );
         assert_eq!(xml_tag(xml, "modelName").as_deref(), Some("X1"));
         assert_eq!(xml_tag(xml, "missing"), None);
     }
@@ -953,6 +982,9 @@ mod tests {
     fn extracts_titles() {
         let html = "<html><head><TITLE>  My\n Router  </TITLE></head></html>";
         assert_eq!(parse_title(html).as_deref(), Some("My Router"));
-        assert_eq!(parse_realm("Basic realm=\"Admin & Stuff\", charset=\"UTF-8\"").as_deref(), Some("Admin & Stuff"));
+        assert_eq!(
+            parse_realm("Basic realm=\"Admin & Stuff\", charset=\"UTF-8\"").as_deref(),
+            Some("Admin & Stuff")
+        );
     }
 }

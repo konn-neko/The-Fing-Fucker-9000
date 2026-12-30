@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
-# Build the Linux x86_64 release binary against the glibc 2.28 baseline.
+# Build a Linux release binary against the glibc 2.28 baseline.
+#
+# Supported targets (set TARGET_ARCH):
+#   x86_64  (default) -> x86_64-unknown-linux-gnu      -> target/x86_64-unknown-linux-gnu/release/lantern
+#   aarch64           -> aarch64-unknown-linux-gnu     -> target/aarch64-unknown-linux-gnu/release/lantern
+#   armv7             -> armv7-unknown-linux-gnueabihf -> target/armv7-unknown-linux-gnueabihf/release/lantern
 #
 # Zig and cargo-zigbuild are downloaded (pinned versions and checksums) when
-# they are not on PATH. The binary is checked afterwards: it must not
-# reference any GLIBC symbol version newer than the baseline, otherwise older
-# distributions such as Debian 12 (glibc 2.36) print loader warnings.
+# they are not on PATH. Cross targets also need their Rust target installed
+# (rustup target add aarch64-unknown-linux-gnu).
+#
+# The binary is checked afterwards: it must not reference any GLIBC symbol
+# version newer than the baseline, otherwise older distributions such as
+# Debian 12 (glibc 2.36) print loader warnings.
 #
 # Usage: scripts/build-linux-release.sh [extra cargo zigbuild args...]
-# Output: target/x86_64-unknown-linux-gnu/release/lantern
+# Output: target/<rust-target>/release/lantern
 set -euo pipefail
 
 ZIG_VERSION="0.17.1"
@@ -15,11 +23,28 @@ ZIG_SHA256="3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
 CARGO_ZIGBUILD_VERSION="0.25.1"
 CARGO_ZIGBUILD_SHA256="58b40e7992d49d967f0f024577d608524ef10dc125ea6edc5aa9ab5828c80ecd"
 GLIBC_BASELINE="2.28"
-TARGET="x86_64-unknown-linux-gnu"
+TARGET_ARCH="${TARGET_ARCH:-x86_64}"
+
+case "$TARGET_ARCH" in
+    x86_64) TARGET="x86_64-unknown-linux-gnu" ;;
+    aarch64) TARGET="aarch64-unknown-linux-gnu" ;;
+    armv7) TARGET="armv7-unknown-linux-gnueabihf" ;;
+    *)
+        echo "Error: unsupported TARGET_ARCH '$TARGET_ARCH' (use x86_64, aarch64 or armv7)." >&2
+        exit 1
+        ;;
+esac
 BIN="target/$TARGET/release/lantern"
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")/.." && pwd)"
 cd "$ROOT"
+
+if command -v rustup >/dev/null 2>&1; then
+    if ! rustup target list --installed 2>/dev/null | grep -qx "$TARGET"; then
+        echo "Error: Rust target $TARGET is not installed. Run: rustup target add $TARGET" >&2
+        exit 1
+    fi
+fi
 
 if ! command -v zig >/dev/null 2>&1 || ! command -v cargo-zigbuild >/dev/null 2>&1; then
     TOOLS_DIR="$(mktemp -d)"
@@ -43,6 +68,7 @@ if [ "$zig_version" != "$ZIG_VERSION" ] || [ "$zigbuild_version" != "cargo-zigbu
     echo "warning: release builds are pinned to Zig $ZIG_VERSION and cargo-zigbuild $CARGO_ZIGBUILD_VERSION" >&2
 fi
 
+echo "Building $BIN (glibc $GLIBC_BASELINE baseline)..."
 cargo zigbuild --release --locked -p lantern-cli --target "$TARGET.$GLIBC_BASELINE" "$@"
 
 max_glibc="$(readelf -V "$BIN" | grep -oE 'Name: GLIBC_[0-9.]+' | sed 's/Name: GLIBC_//' | sort -Vu | tail -n 1)"

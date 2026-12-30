@@ -27,8 +27,10 @@ fn serve_asset(path: &str, cache: &'static str) -> Option<Response> {
         .header(header::CACHE_CONTROL, cache)
         .body(axum::body::Body::from(asset.data.into_owned()))
         .ok()?;
-    resp.headers_mut()
-        .insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    resp.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     Some(resp)
 }
 
@@ -40,7 +42,10 @@ pub async fn static_handler(uri: Uri) -> Response {
     }
     let clean = if path.is_empty() { "index.html" } else { path };
     // Never serve directory traversal attempts.
-    if clean.split('/').any(|seg| seg == ".." || seg.contains('\\')) {
+    if clean
+        .split('/')
+        .any(|seg| seg == ".." || seg.contains('\\'))
+    {
         return not_found_json();
     }
     if let Some(resp) = serve_asset(clean, cache_for(clean)) {
@@ -72,7 +77,10 @@ fn cache_for(path: &str) -> &'static str {
 }
 
 /// Security headers applied to every response (API and static UI).
-pub async fn security_headers(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+pub async fn security_headers(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
     let mut resp = next.run(req).await;
     let is_json = resp
         .headers()
@@ -98,7 +106,9 @@ pub async fn security_headers(req: axum::extract::Request, next: axum::middlewar
         .or_insert(HeaderValue::from_static("no-referrer"));
     headers
         .entry(header::HeaderName::from_static("permissions-policy"))
-        .or_insert(HeaderValue::from_static("camera=(), microphone=(), geolocation=()"));
+        .or_insert(HeaderValue::from_static(
+            "camera=(), microphone=(), geolocation=()",
+        ));
     // API responses must not be cached by browsers or proxies.
     if is_json {
         headers

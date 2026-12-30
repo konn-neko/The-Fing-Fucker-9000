@@ -19,9 +19,10 @@ import {
   Wifi,
   X,
   Zap,
+  Activity,
 } from 'lucide-react';
 import { useApp, useLiveRefresh } from '../context';
-import type { Device, DevicePatch, EventRecord } from '../types';
+import type { Device, DevicePatch, DeviceUptime, EventRecord } from '../types';
 import { errorMessage } from '../api';
 import {
   CUSTOM_ICONS,
@@ -53,6 +54,7 @@ export function DeviceDrawer({
   const [device, setDevice] = useState<Device | null>(initial ?? null);
   const [loading, setLoading] = useState(!initial);
   const [events, setEvents] = useState<EventRecord[]>([]);
+  const [uptime, setUptime] = useState<DeviceUptime | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [nameDraft, setNameDraft] = useState(initial?.name ?? '');
   const [notesDraft, setNotesDraft] = useState(initial?.notes ?? '');
@@ -80,12 +82,22 @@ export function DeviceDrawer({
     }
   }, [api, id]);
 
+  const loadUptime = useCallback(async () => {
+    try {
+      const u = await api<DeviceUptime>(`/devices/${encodeURIComponent(id)}/uptime?days=7`);
+      setUptime(u);
+    } catch {
+      setUptime(null);
+    }
+  }, [api, id]);
+
   useEffect(() => {
     let alive = true;
     setDevice(initial ?? null);
     setLoading(!initial);
     setNotFound(false);
     setEvents([]);
+    setUptime(null);
     setTagInput('');
     loadedId.current = null;
     if (initial) {
@@ -114,13 +126,17 @@ export function DeviceDrawer({
       }
     })();
     void loadEvents();
+    void loadUptime();
     return () => {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, api]);
 
-  useLiveRefresh(() => void loadEvents(), !!device);
+  useLiveRefresh(() => {
+    void loadEvents();
+    void loadUptime();
+  }, !!device);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -622,6 +638,32 @@ export function DeviceDrawer({
                         );
                       })}
                     </ul>
+                  )}
+                </section>
+
+                <section className="drawer-section">
+                  <h3><Activity size={15} /> Uptime (last 7 days)</h3>
+                  {uptime && uptime.uptime_percent !== null ? (
+                    <>
+                      <div className="uptime-head">
+                        <strong>{uptime.uptime_percent.toFixed(1)}%</strong>
+                        <span className="muted">online</span>
+                      </div>
+                      {uptime.samples.length > 0 && (
+                        <div className="uptime-strip" aria-label="Recent online state changes">
+                          {uptime.samples.slice(-40).map((s, i) => (
+                            <span
+                              key={`${s.ts}-${i}`}
+                              className={cx('uptime-dot', s.online ? 'is-online' : 'is-offline')}
+                              title={`${formatDateTime(s.ts)} — ${s.online ? 'online' : 'offline'}`}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      <p className="section-hint">Based on online/offline changes recorded by scans and automatic monitoring.</p>
+                    </>
+                  ) : (
+                    <p className="section-hint">No uptime history yet. Lantern records online and offline changes after the next scans.</p>
                   )}
                 </section>
 

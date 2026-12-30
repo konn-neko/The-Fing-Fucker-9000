@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  ShieldAlert,
   Gauge,
   Info,
   PlusCircle,
@@ -19,6 +20,7 @@ export interface EventMeta {
 export function eventMeta(kind: string, severity?: string): EventMeta {
   let icon: LucideIcon = Info;
   if (kind === 'device.new') icon = PlusCircle;
+  else if (kind === 'device.ports') icon = ShieldAlert;
   else if (kind === 'device.offline') icon = WifiOff;
   else if (kind === 'device.back_online') icon = Wifi;
   else if (kind.startsWith('scan.')) icon = Radar;
@@ -41,6 +43,7 @@ export const EVENT_KIND_FILTERS: { value: string; label: string }[] = [
   { value: 'device.new', label: 'New devices' },
   { value: 'device.offline', label: 'Went offline' },
   { value: 'device.back_online', label: 'Back online' },
+  { value: 'device.ports', label: 'New open ports' },
   { value: 'scan', label: 'Scans' },
   { value: 'speedtest', label: 'Speed tests' },
   { value: 'system', label: 'System' },

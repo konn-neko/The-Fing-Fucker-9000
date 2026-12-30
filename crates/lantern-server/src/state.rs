@@ -87,6 +87,10 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Client used for loopback tunnel requests; it must never use a system proxy.
     pub local_http: reqwest::Client,
+    /// Streaming loopback client for relay tunnel responses (no total timeout).
+    pub stream_http: reqwest::Client,
+    /// True while a speed test is running (manual or scheduled).
+    pub speedtest_running: AtomicBool,
     pub internal_secret: String,
     pub relay_client: Arc<RelayClient>,
     pub relay_hub: Option<Arc<RelayHub>>,
@@ -127,6 +131,12 @@ impl AppState {
             .connect_timeout(std::time::Duration::from_secs(5))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
+        let stream_http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         let relay_hub = if config.mode == ServerMode::Relay {
             Some(Arc::new(RelayHub::new()))
         } else {
@@ -143,6 +153,8 @@ impl AppState {
             events_tx,
             http,
             local_http,
+            stream_http,
+            speedtest_running: AtomicBool::new(false),
             internal_secret: hex::encode(secret_bytes),
             relay_client: Arc::new(RelayClient::new()),
             relay_hub,

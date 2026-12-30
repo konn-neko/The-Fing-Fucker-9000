@@ -821,7 +821,7 @@ export function ScanCenterPage() {
                 </div>
               ) : (
                 <p className="section-hint">
-                  Auto mode uses your default interface and narrows very large networks to a /24 around this machine. A single device in the target box scans just that device.
+                  Auto mode uses your default interface and scans your full local network when it fits the profile host limit. Larger networks narrow to a /24 around this machine. A single device in the target box scans just that device.
                 </p>
               )}
             </div>

@@ -147,7 +147,46 @@ pub fn expand_target_spec(spec: &str, max_hosts: usize) -> Result<Vec<Ipv4Addr>,
     Ok(out)
 }
 
-fn auto_network() -> Result<(String, Vec<Ipv4Addr>, String), String> {
+/// Pick the auto-mode target for one interface: scan the full local subnet
+/// when it fits under `max_hosts`, otherwise narrow larger subnets to the /24
+/// around `ip`.
+fn auto_scope_for(
+    ip: Ipv4Addr,
+    prefix: u8,
+    iface: &str,
+    max_hosts: usize,
+) -> Result<(String, Vec<Ipv4Addr>, String), String> {
+    let max_hosts = max_hosts.clamp(1, 65_536);
+    let full = Ipv4Net::new(ip, prefix)
+        .map_err(|e| format!("could not compute local network: {e}"))?
+        .trunc();
+    let full_spec = full.to_string();
+    let full_err = match expand_target_spec(&full_spec, max_hosts) {
+        Ok(list) => {
+            return Ok((
+                full_spec.clone(),
+                list,
+                format!("Auto-detected local network {full_spec} on {iface}"),
+            ))
+        }
+        Err(err) => err,
+    };
+    if prefix >= 24 {
+        // The subnet is /24 or smaller, so there is nothing smaller to narrow to.
+        return Err(full_err);
+    }
+    let net = Ipv4Net::new(ip, 24)
+        .map_err(|e| format!("could not compute local network: {e}"))?
+        .trunc();
+    let spec = net.to_string();
+    let list = expand_target_spec(&spec, max_hosts)?;
+    let note = format!(
+        "The interface {iface} uses a large subnet (/{prefix}); scanning the /24 around {ip} instead."
+    );
+    Ok((spec, list, note))
+}
+
+fn auto_network(max_hosts: usize) -> Result<(String, Vec<Ipv4Addr>, String), String> {
     let ifaces = local_ipv4_interfaces();
     let candidates: Vec<_> = ifaces
         .iter()
@@ -170,20 +209,7 @@ fn auto_network() -> Result<(String, Vec<Ipv4Addr>, String), String> {
         .or_else(|| candidates.first())
         .copied()
         .ok_or_else(|| "no usable IPv4 interface".to_string())?;
-    let prefix = if primary.prefix < 24 { 24 } else { primary.prefix };
-    let net = Ipv4Net::new(primary.ip, prefix)
-        .map_err(|e| format!("could not compute local network: {e}"))?
-        .trunc();
-    let list = expand_target_spec(&net.to_string(), 65_536)?;
-    let note = if primary.prefix < 24 {
-        format!(
-            "The interface {} uses a large subnet (/{prefix}); scanning the /24 around {} instead.",
-            primary.name, primary.ip
-        )
-    } else {
-        format!("Auto-detected local network {} on {}", net, primary.name)
-    };
-    Ok((net.to_string(), list, note))
+    auto_scope_for(primary.ip, primary.prefix, &primary.name, max_hosts)
 }
 
 /// Resolve request/profile targets into a de-duplicated, sorted host list.
@@ -213,7 +239,7 @@ pub async fn resolve_scan_targets(
     let mut notes: Vec<String> = Vec::new();
     for spec in specs {
         if spec.eq_ignore_ascii_case("auto") {
-            let (label, list, note) = auto_network().map_err(ScanError::Invalid)?;
+            let (label, list, note) = auto_network(max_hosts).map_err(ScanError::Invalid)?;
             if ips.len() + list.len() > max_hosts {
                 return Err(ScanError::Invalid(format!(
                     "target list exceeds the profile limit of {max_hosts} addresses"
@@ -931,6 +957,42 @@ mod tests {
         let err = expand_target_spec("10.0.0.0/16", 1024).unwrap_err();
         assert!(err.contains("more than the profile limit"));
         assert!(expand_target_spec("not-a-cidr", 10).is_err());
+    }
+
+    #[test]
+    fn auto_scope_uses_full_subnet_when_it_fits() {
+        let ip: Ipv4Addr = "10.0.2.156".parse().unwrap();
+        let (label, hosts, note) = auto_scope_for(ip, 20, "ens18", 4096).unwrap();
+        assert_eq!(label, "10.0.0.0/20");
+        assert_eq!(hosts.len(), 4094);
+        assert_eq!(hosts[0].to_string(), "10.0.0.1");
+        assert_eq!(hosts[4093].to_string(), "10.0.15.254");
+        assert!(note.contains("Auto-detected local network 10.0.0.0/20"));
+    }
+
+    #[test]
+    fn auto_scope_narrows_to_slash_24_when_full_subnet_exceeds_limit() {
+        let ip: Ipv4Addr = "10.0.2.156".parse().unwrap();
+        let (label, hosts, note) = auto_scope_for(ip, 20, "ens18", 1024).unwrap();
+        assert_eq!(label, "10.0.2.0/24");
+        assert_eq!(hosts.len(), 254);
+        assert_eq!(hosts[0].to_string(), "10.0.2.1");
+        assert!(note.contains("large subnet (/20)"));
+        assert!(note.contains("scanning the /24 around 10.0.2.156 instead"));
+        assert!(auto_scope_for(ip, 20, "ens18", 100).is_err());
+    }
+
+    #[test]
+    fn auto_scope_respects_exact_limit_and_keeps_small_subnets() {
+        let ip: Ipv4Addr = "10.0.2.156".parse().unwrap();
+        let (label, hosts, _) = auto_scope_for(ip, 20, "ens18", 4094).unwrap();
+        assert_eq!(label, "10.0.0.0/20");
+        assert_eq!(hosts.len(), 4094);
+
+        let small: Ipv4Addr = "192.168.1.20".parse().unwrap();
+        let (label, hosts, _) = auto_scope_for(small, 25, "eth0", 4096).unwrap();
+        assert_eq!(label, "192.168.1.0/25");
+        assert_eq!(hosts.len(), 126);
     }
 
     #[test]
